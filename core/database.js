@@ -472,6 +472,80 @@ class Database {
             );
         `);
 
+                // 10. SISTEMA DE RECLUTAMIENTO, FORMULARIOS Y GESTI?N DE CITAS
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_processes (
+                id ${pkAuto},
+                user_id TEXT NOT NULL,
+                ticket_id TEXT NOT NULL,
+                status TEXT DEFAULT 'PENDIENTE_DE_INICIO',
+                current_phase INTEGER DEFAULT 1,
+                started_by TEXT DEFAULT NULL,
+                started_at ${intBig} DEFAULT NULL,
+                completed_at ${intBig} DEFAULT NULL,
+                final_decision TEXT DEFAULT NULL,
+                final_decision_by TEXT DEFAULT NULL,
+                final_decision_at ${intBig} DEFAULT NULL,
+                final_notes TEXT DEFAULT NULL,
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_stages (
+                id ${pkAuto},
+                process_id INTEGER NOT NULL,
+                phase INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDIENTE',
+                form_responses TEXT DEFAULT '[]',
+                submitted_at ${intBig} DEFAULT NULL,
+                citas_channel_id TEXT DEFAULT NULL,
+                citas_message_id TEXT DEFAULT NULL,
+                appointment_id INTEGER DEFAULT NULL,
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL,
+                UNIQUE (process_id, phase)
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_appointments (
+                id ${pkAuto},
+                stage_id INTEGER NOT NULL,
+                process_id INTEGER NOT NULL,
+                user_id TEXT NOT NULL,
+                phase INTEGER NOT NULL,
+                date_text TEXT NOT NULL,
+                time_text TEXT NOT NULL,
+                instructor_id TEXT NOT NULL,
+                instructor_name TEXT NOT NULL,
+                location TEXT NOT NULL,
+                notes TEXT DEFAULT NULL,
+                status TEXT DEFAULT 'CITA_ASIGNADA',
+                created_by TEXT NOT NULL,
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_appointment_history (
+                id ${pkAuto},
+                appointment_id INTEGER NOT NULL,
+                action TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                previous_date TEXT DEFAULT NULL,
+                previous_time TEXT DEFAULT NULL,
+                new_date TEXT DEFAULT NULL,
+                new_time TEXT DEFAULT NULL,
+                reason TEXT DEFAULT NULL,
+                notes TEXT DEFAULT NULL,
+                created_at ${intBig} NOT NULL
+            );
+        `);
+
         console.log("[DATABASE] Esquemas y tablas sincronizadas correctamente.");
     }
 
