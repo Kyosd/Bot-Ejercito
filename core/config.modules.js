@@ -9,6 +9,7 @@ module.exports = {
         "verify",
         "arrests",
         "supplies",
-        "absences"
+        "absences",
+        "personnel"
     ]
 };

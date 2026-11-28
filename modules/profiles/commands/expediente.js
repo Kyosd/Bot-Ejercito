@@ -49,7 +49,8 @@ module.exports = {
                 display_name: null,
                 plate: null,
                 rank_code: resolvedRank.code,
-                verified_at: null
+                verified_at: null,
+                institutional_status: "ACTIVE"
             };
         } else {
             // Sincronizar automáticamente en BD si sus roles de Discord cambiaron
@@ -66,10 +67,13 @@ module.exports = {
 
         // Estado del servicio
         const active = await db.get("SELECT * FROM hours_active WHERE user_id = ?", [userId]);
-        const absence = await bot.modules?.absences?.service?.isAbsent(userId).catch(() => null);
+        const absence = await bot.modules?.absences?.service?.isAbsent(bot, userId).catch(() => null);
+        const veto = await bot.modules?.personnel?.service?.getActiveVeto(bot, userId).catch(() => null);
 
         let estadoServicio = "<:online:1565829960638267414> **Libre de Servicio**";
-        if (absence) {
+        if (profile.institutional_status === "BAJA" || profile.institutional_status === "INACTIVO") {
+            estadoServicio = `📤 **BAJA INSTITUCIONAL** (${profile.discharge_type || "ADMINISTRATIVA"})\n└ *Motivo:* ${profile.discharge_reason || "Sin especificar"}`;
+        } else if (absence) {
             estadoServicio = `<a:offline:1567957044928192673> **Inactivo / Permiso Militar**\n└ *Motivo:* ${absence.reason} (Retorno: \`${absence.duration}\`)`;
         } else if (active) {
             if (active.paused_at) {
@@ -93,8 +97,11 @@ module.exports = {
         const blocked = await db.get("SELECT reason FROM hours_blocked WHERE user_id = ?", [userId]);
 
         let disciplinario = `<a:alert:1565453809038262432> **Advertencias:** \`${warnings}/3\``;
-        if (blocked) {
-            disciplinario += `\n<:suspended:1565457686806397093> **ESTADO:** \`SUSPENDIDO / CORTE MARCIAL\`\n*Motivo:* ${blocked.reason}`;
+        if (veto) {
+            const vetoExp = veto.veto_type === "PERMANENTE" ? "Permanente" : `hasta <t:${Math.floor(Number(veto.end_date) / 1000)}:d>`;
+            disciplinario += `\n🚫 **VETO ${veto.veto_type}** (${vetoExp})\n*Motivo:* ${veto.reason}`;
+        } else if (blocked) {
+            disciplinario += `\n<:suspended:1565457686806397093> **ESTADO:** \`SUSPENDIDO / BLOQUEADO\`\n*Motivo:* ${blocked.reason}`;
         } else if (warnings === 0) {
             disciplinario += "\n<:verified:1565457686806397093> **Conducta:** `Impecable`";
         }
@@ -150,7 +157,6 @@ module.exports = {
         const embed = new EmbedBuilder()
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
             .setTitle(`<:profile:1565472624921018491> EXPEDIENTE MILITAR — ${targetUser.username}`)
-            .setThumbnail(targetUser.displayAvatarURL({ size: 256 }))
             .setDescription(`Identidad operativa: ${identity}\n${verified}`)
             .addFields([
                 { name: "<:soldier:1567962392921505963> Soldado", value: `<@${userId}>`, inline: true },
@@ -165,6 +171,8 @@ module.exports = {
             ])
             .setFooter({ text: "Comando General • Sistema Táctico de Personal" })
             .setTimestamp();
+
+        coreConfig.applyInstitutionThumbnail(embed);
 
         return interaction.reply({ embeds: [embed] });
     }

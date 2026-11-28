@@ -27,6 +27,18 @@ module.exports = {
     const db = bot.db;
 
     try {
+      // 0. Candado Institucional (Baja / Veto / Bloqueo)
+      const personnelService = bot.modules?.personnel?.service;
+      if (personnelService) {
+        const block = await personnelService.isBlockedFromActivity(bot, userId);
+        if (block.blocked) {
+          return safeReply(interaction, {
+            content: `<:blocked:1565457686806397093> No estás autorizado para entrar en servicio.\n**Motivo:** ${block.reason}`,
+            ephemeral: true
+          });
+        }
+      }
+
       // 1. Candado por Sanción / Corte Marcial
       const blocked = await db.get(
         "SELECT user_id, reason FROM hours_blocked WHERE user_id = ?",

@@ -52,6 +52,19 @@ async function applyNicknameAndRoles(guild, member, plate, displayName, rankCode
     return nick;
 }
 
+function formatVetoBlockMessage(veto) {
+    const vigencia = veto.veto_type === "PERMANENTE"
+        ? "**Permanente**"
+        : `hasta <t:${Math.floor(Number(veto.end_date) / 1000)}:F> (<t:${Math.floor(Number(veto.end_date) / 1000)}:R>)`;
+    return (
+        `<:forbidden:1568246186702274733> **Reincorporación Bloqueada por Veto Institucional**\n\n` +
+        `• **Tipo:** \`${veto.veto_type}\`\n` +
+        `• **Motivo:** ${veto.reason}\n` +
+        `• **Vigencia:** ${vigencia}\n\n` +
+        `No puedes verificarte mientras este veto siga activo.`
+    );
+}
+
 module.exports = {
     async deployPanel(bot, channel) {
         const embed = new EmbedBuilder()
@@ -67,6 +80,8 @@ module.exports = {
                 "El Alto Mando revisará tu solicitud antes de activar el acceso."
             )
             .setFooter({ text: "Sistema de verificación • Ejército Nacional" });
+
+        coreConfig.applyInstitutionThumbnail(embed);
 
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
@@ -93,7 +108,17 @@ module.exports = {
         return sent;
     },
 
-    async openModal(interaction) {
+    async openModal(interaction, bot = null) {
+        if (bot?.modules?.personnel?.service) {
+            const veto = await bot.modules.personnel.service.getActiveVeto(bot, interaction.user.id);
+            if (veto) {
+                return interaction.reply({
+                    content: formatVetoBlockMessage(veto),
+                    ephemeral: true
+                });
+            }
+        }
+
         const modal = new ModalBuilder()
             .setCustomId("VERIFY_MODAL")
             .setTitle("Solicitud de verificación");
@@ -118,8 +143,21 @@ module.exports = {
         const db = bot.db;
         const userId = interaction.user.id;
 
+        // Comprobar vetos institucionales antes de permitir solicitud
+        const personnelService = bot.modules?.personnel?.service;
+        if (personnelService) {
+            const veto = await personnelService.getActiveVeto(bot, userId);
+            if (veto) {
+                return interaction.reply({
+                    content: formatVetoBlockMessage(veto),
+                    ephemeral: true
+                });
+            }
+        }
+
         const profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
-        if (profile?.verified_at) {
+        const isDischarged = profile && (profile.institutional_status === "BAJA" || profile.institutional_status === "INACTIVO");
+        if (profile?.verified_at && !isDischarged) {
             return interaction.reply({
                 content: "Ya estás verificado. Si necesitas corregir tu placa o nombre, habla con el Alto Mando.",
                 ephemeral: true
@@ -152,15 +190,17 @@ module.exports = {
         const embed = new EmbedBuilder()
             .setColor(config.colors.embed)
             .setTitle("<:helper:1567962392921505963> Solicitud de verificación")
-            .setThumbnail(interaction.user.displayAvatarURL({ size: 128 }))
             .setDescription(
                 `**Usuario:** <@${userId}> (\`${userId}\`)\n` +
                 `**Nombre solicitado:** \`${displayName}\`\n` +
                 `**Rango detectado (roles):** \`${resolved.rank}\` ${previewCode}\n` +
-                `**Vista previa:** \`[????] ${displayName} ${previewCode}\``
+                `**Vista previa:** \`[????] ${displayName} ${previewCode}\`` +
+                (isDischarged ? "\n\n⚠️ *Usuario con baja previa; solicita reincorporación.*" : "")
             )
             .setFooter({ text: "Solo el Alto Mando puede aprobar o rechazar" })
             .setTimestamp();
+
+        coreConfig.applyInstitutionThumbnail(embed);
 
         const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId("VERIFY_APPROVE").setLabel("Aprobar").setStyle(ButtonStyle.Success),
@@ -259,7 +299,6 @@ module.exports = {
             [interaction.user.id, now, reason, request.id]
         );
 
-        // Actualizar el mensaje original en el canal de solicitudes
         const reqChannel = await fetchTextChannel(bot, request.channel_id);
         const originalMessage = reqChannel ? await reqChannel.messages.fetch(request.message_id).catch(() => null) : null;
 
@@ -279,7 +318,6 @@ module.exports = {
             }).catch(() => null);
         }
 
-        // 1. Notificar al canal correspondiente de rechazos
         const rejectionsChannelId = config.rejectionsChannel || config.requestsChannel;
         const targetRejectionsChannel = await fetchTextChannel(bot, rejectionsChannelId);
 
@@ -288,7 +326,6 @@ module.exports = {
                 .setColor(config.colors.danger)
                 .setTitle("<:prohibition:1565457686806397093> VERIFICACIÓN MILITAR RECHAZADA")
                 .setDescription(`Se ha denegado la solicitud de ingreso/verificación de un usuario.`)
-                .setThumbnail(interaction.guild.iconURL({ size: 128 }))
                 .addFields(
                     { name: "<:member:1565472624921018491> Usuario denegado", value: `<@${request.user_id}> (\`${request.user_id}\`)`, inline: true },
                     { name: "<a:write:1563959662003622014> Nombre solicitado", value: `\`${request.display_name}\``, inline: true },
@@ -298,7 +335,8 @@ module.exports = {
                 .setFooter({ text: "Comando de Personal • Ejército Nacional" })
                 .setTimestamp(now);
 
-            // Si es un canal distinto al de requests, lo publicamos allí; si es el mismo y rejectionsChannelId no está configurado, la actualización del mensaje ya sirvió
+            coreConfig.applyInstitutionThumbnail(auditEmbed);
+
             if (config.rejectionsChannel || rejectionsChannelId !== request.channel_id) {
                 await targetRejectionsChannel.send({
                     content: `<a:alert:1565453809038262432> Atención <@${request.user_id}>: Tu solicitud de verificación ha sido rechazada.`,
@@ -307,7 +345,6 @@ module.exports = {
             }
         }
 
-        // 2. Notificar por DM al usuario
         const deniedUser = await bot.client.users.fetch(request.user_id).catch(() => null);
         await deniedUser?.send(
             `<:forbidden:1568246186702274733> **Tu solicitud de verificación en ${interaction.guild.name} fue rechazada.**\n\n` +
@@ -346,9 +383,20 @@ module.exports = {
             });
         }
 
-        // Si fue rechazar directo (fallback), abrir modal de motivo
         if (!approved) {
             return this.openDenyModal(bot, interaction);
+        }
+
+        // Comprobar veto institucional antes de otorgar rol alguno
+        const personnelService = bot.modules?.personnel?.service;
+        if (personnelService) {
+            const veto = await personnelService.getActiveVeto(bot, request.user_id);
+            if (veto) {
+                return interaction.reply({
+                    content: `⛔ No se puede aprobar la verificación porque <@${request.user_id}> posee un **${veto.veto_type}** activo (${veto.reason}).`,
+                    ephemeral: true
+                });
+            }
         }
 
         const guild = interaction.guild;
@@ -372,40 +420,75 @@ module.exports = {
         const resolvedDivision = resolveMemberDivision(member, config.defaultDivision);
 
         let profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [request.user_id]);
-        const rank = resolved.rank || profile?.rank || config.defaultRank;
-        const division = resolvedDivision || profile?.division || config.defaultDivision;
-        const code = resolved.code || profile?.rank_code || rankCodeFor(rank);
+        const rank = resolved.rank || config.defaultRank;
+        const division = resolvedDivision || config.defaultDivision;
+        const code = resolved.code || rankCodeFor(rank);
         const plate = profile?.plate || await generateUniquePlate(db);
         const now = Date.now();
 
-        await db.run(
-            `
-            INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, display_name, plate, rank_code, verified_at, verified_by)
-            VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET
-                display_name = excluded.display_name,
-                plate = COALESCE(soldier_profiles.plate, excluded.plate),
-                rank = excluded.rank,
-                division = excluded.division,
-                rank_code = excluded.rank_code,
-                verified_at = excluded.verified_at,
-                verified_by = excluded.verified_by
-            `,
-            [request.user_id, rank, division, now, request.display_name, plate, code, now, interaction.user.id]
-        );
+        await db.transaction(async (tx) => {
+            await tx.run(
+                `
+                INSERT INTO soldier_profiles (
+                    user_id, rank, division, joined_at, medals, display_name, plate, rank_code,
+                    verified_at, verified_by, institutional_status, discharged_at, discharged_by, discharge_reason, discharge_type
+                )
+                VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 'ACTIVE', NULL, NULL, NULL, NULL)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    plate = COALESCE(soldier_profiles.plate, excluded.plate),
+                    rank = excluded.rank,
+                    division = excluded.division,
+                    rank_code = excluded.rank_code,
+                    verified_at = excluded.verified_at,
+                    verified_by = excluded.verified_by,
+                    institutional_status = 'ACTIVE',
+                    discharged_at = NULL,
+                    discharged_by = NULL,
+                    discharge_reason = NULL,
+                    discharge_type = NULL
+                `,
+                [request.user_id, rank, division, now, request.display_name, plate, code, now, interaction.user.id]
+            );
+
+            // Limpiar bloqueos previos de baja/veto si ya fueron superados (sin restaurar roles antiguos)
+            await tx.run(
+                "DELETE FROM hours_blocked WHERE user_id = ? AND (reason LIKE 'BAJA %' OR reason LIKE 'VETO %' OR reason LIKE '%CORTE MARCIAL%')",
+                [request.user_id]
+            );
+
+            await tx.run(
+                "UPDATE verification_requests SET status = 'APPROVED', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+                [interaction.user.id, now, request.id]
+            );
+        });
 
         const saved = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [request.user_id]);
         const nick = await applyNicknameAndRoles(guild, member, saved.plate, request.display_name, saved.rank_code || code);
 
-        await db.run(
-            "UPDATE verification_requests SET status = 'APPROVED', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-            [interaction.user.id, now, request.id]
-        );
+        // Fase 3: Crear automáticamente hilo personal de abastecimiento
+        let supplyThreadInfo = null;
+        try {
+            const suppliesService = bot.modules?.supplies?.service;
+            if (suppliesService) {
+                supplyThreadInfo = await suppliesService.getOrCreateUserSupplyThread(bot, guild, request.user_id);
+            }
+        } catch (err) {
+            console.warn("[verify] Error creando hilo personal de abastecimientos:", err.message);
+        }
 
         const resultEmbed = EmbedBuilder.from(interaction.message.embeds[0] || new EmbedBuilder())
             .setColor(config.colors.success)
             .setTitle("<a:check:1563959567191244892> Verificación aprobada")
             .addFields({ name: "Identificación asignada", value: `\`${nick}\``, inline: false });
+
+        if (supplyThreadInfo?.thread) {
+            resultEmbed.addFields({
+                name: "Hilo personal de abastecimientos",
+                value: `<#${supplyThreadInfo.thread.id}>`,
+                inline: false
+            });
+        }
 
         await interaction.update({
             content: `Aprobada por <@${interaction.user.id}>.`,
@@ -414,7 +497,10 @@ module.exports = {
         });
 
         await member.send(
-            `<a:check:1563959567191244892> **Verificación completada.**\nTu identificación es: **${nick}**\nYa tienes acceso a los canales de la unidad.`
+            `<a:check:1563959567191244892> **Verificación completada.**\n` +
+            `Tu identificación es: **${nick}**\n` +
+            `Ya tienes acceso a los canales de la unidad.` +
+            (supplyThreadInfo?.thread ? `\n📦 Tu hilo personal de abastecimientos ha sido creado: <#${supplyThreadInfo.thread.id}>` : "")
         ).catch(() => null);
     },
 

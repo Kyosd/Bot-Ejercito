@@ -19,7 +19,6 @@ module.exports = {
         const mod = bot.modules.sanctions;
         if (!mod) return;
 
-        // Solo manejamos botones y menús de selección de sanciones
         if (!interaction.isButton() && !interaction.isStringSelectMenu()) return;
 
         const id = interaction.customId ?? "";
@@ -31,9 +30,6 @@ module.exports = {
             return;
         }
 
-        // ==============================================
-        // VALIDACIÓN DE SEGURIDAD ESTRICTA
-        // ==============================================
         if (!coreConfig.isGeneral(interaction.member ?? interaction.user)) {
             return interaction.reply({
                 content: "⛔ No tienes autorización de Mando para interactuar con expedientes disciplinarios.",
@@ -41,7 +37,6 @@ module.exports = {
             });
         }
 
-        // CANCELAR
         if (id === "san_cancel") {
             return interaction.update({
                 content: "Operación disciplinaria cancelada.",
@@ -50,7 +45,6 @@ module.exports = {
             });
         }
 
-        // CERRAR PANEL
         if (id === "san_close") {
             return interaction.update({
                 content: "Panel de gestión cerrado.",
@@ -59,7 +53,6 @@ module.exports = {
             });
         }
 
-        // VER ADVERTENCIAS
         if (id.startsWith("san_view_")) {
             const soldierId = id.split("_")[2];
             const warnings = await service.getWarnings(bot, soldierId);
@@ -70,14 +63,13 @@ module.exports = {
             });
         }
 
-        // CONFIRMAR ELIMINAR ÚLTIMA ADV
         if (id.startsWith("confirm_delete_last_")) {
             const soldierId = id.split("_")[3];
 
             const row = new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
                     .setCustomId(`do_delete_last_${soldierId}`)
-                    .setLabel("Confirmar Eliminación")
+                    .setLabel("Confirmar Anulación")
                     .setStyle(4),
                 new ButtonBuilder()
                     .setCustomId("san_cancel")
@@ -86,7 +78,7 @@ module.exports = {
             );
 
             return interaction.reply({
-                content: `¿Confirmas eliminar **la última sanción** del soldado <@${soldierId}>?`,
+                content: `¿Confirmas anular **la última advertencia** del soldado <@${soldierId}>? (El historial se conservará marcado como anulado).`,
                 components: [row],
                 ephemeral: true
             });
@@ -95,40 +87,37 @@ module.exports = {
         if (id.startsWith("do_delete_last_")) {
             const soldierId = id.split("_")[3];
 
-            await service.removeOneWarning(bot, soldierId);
+            await service.removeOneWarning(bot, soldierId, interaction.user.id, "Anulación administrativa de última advertencia");
             await logSanction(
                 bot,
-                "eliminar_ultima_sancion",
+                "anular_ultima_advertencia",
                 interaction.user.id,
                 soldierId,
-                "Última sanción eliminada y sincronizada"
+                "Última advertencia anulada (historial preservado) y roles sincronizados"
             );
 
-            // Si tenía bloqueo por corte marcial y ahora tiene < 3 advertencias, desbloquear
             const remaining = await service.getWarnings(bot, soldierId);
             if (remaining < 3) {
                 await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
             }
 
-            // Sincronizar roles de advertencia en Discord al retirar una advertencia
             if (interaction.guild) {
                 await service.syncWarningRoles(interaction.guild, soldierId, remaining);
             }
 
             return interaction.update({
-                content: `✅ Última sanción eliminada. Advertencias actuales de <@${soldierId}>: **${remaining}/3**`,
+                content: `✅ Última advertencia anulada (historial conservado). Advertencias activas de <@${soldierId}>: **${remaining}/3**`,
                 components: []
             });
         }
 
-        // CONFIRMAR RESETEO TOTAL DE EXPEDIENTE
         if (id.startsWith("confirm_reset_")) {
             const soldierId = id.split("_")[2];
 
             const row = new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
                     .setCustomId(`do_reset_${soldierId}`)
-                    .setLabel("Confirmar Reseteo Completo")
+                    .setLabel("Confirmar Anulación Total")
                     .setStyle(4),
                 new ButtonBuilder()
                     .setCustomId("san_cancel")
@@ -137,7 +126,7 @@ module.exports = {
             );
 
             return interaction.reply({
-                content: `⚠️ ¿Confirmas **resetear todo el historial de sanciones** de <@${soldierId}>?`,
+                content: `⚠️ ¿Confirmas **anular las advertencias activas** de <@${soldierId}>? (El historial previo se conservará como anulado en auditoría).`,
                 components: [row],
                 ephemeral: true
             });
@@ -146,29 +135,27 @@ module.exports = {
         if (id.startsWith("do_reset_")) {
             const soldierId = id.split("_")[2];
 
-            await service.removeAllWarnings(bot, soldierId);
+            await service.removeAllWarnings(bot, soldierId, interaction.user.id, "Anulación administrativa total de advertencias");
             await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
 
-            // Sincronizar roles de advertencia en Discord al resetear (retira los 3 roles de advertencia)
             if (interaction.guild) {
                 await service.syncWarningRoles(interaction.guild, soldierId, 0);
             }
 
             await logSanction(
                 bot,
-                "resetear_advertencias",
+                "anular_advertencias",
                 interaction.user.id,
                 soldierId,
-                "Se reseteó todo el expediente de sanciones"
+                "Se anularon las advertencias activas conservando el historial disciplinario"
             );
 
             return interaction.update({
-                content: `♻️ El expediente disciplinario de <@${soldierId}> ha sido limpiado por completo.`,
+                content: `♻️ Las advertencias activas de <@${soldierId}> han sido anuladas (historial disciplinario preservado).`,
                 components: []
             });
         }
 
-        // SELECT MENÚ
         if (interaction.isStringSelectMenu() && id.startsWith("san_menu_")) {
             const soldierId = id.split("_")[2];
             const soldierTag = `<@${soldierId}>`;
@@ -198,6 +185,7 @@ module.exports = {
                 const embed = new EmbedBuilder()
                     .setColor(coreConfig.colors.log)
                     .setTitle("📘 AUDITORÍA DE SANCIONES MILITARES");
+                coreConfig.applyInstitutionThumbnail(embed);
 
                 if (!rows.length) {
                     embed.setDescription("No hay registros de auditoría disciplinaria.");

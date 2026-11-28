@@ -2,6 +2,7 @@
 
 const { EmbedBuilder } = require("discord.js");
 const config = require("./config");
+const coreConfig = require("../../core/config");
 const { minutesToHM, ts } = require("./utils");
 
 module.exports = {
@@ -9,10 +10,9 @@ module.exports = {
     const total = minutesToHM(totalMinutes);
     const week = minutesToHM(weeklyMinutes);
 
-    return new EmbedBuilder()
+    const embed = new EmbedBuilder()
       .setColor(config.colors.success)
       .setTitle("<:active:1565445915781763336> En servicio")
-      .setThumbnail(user.displayAvatarURL({ size: 128 }))
       .setDescription(`<@${user.id}> inició guardia.`)
       .addFields(
         { name: "Entrada", value: `${ts(startMs, "F")}\n${ts(startMs, "R")}`, inline: true },
@@ -21,6 +21,8 @@ module.exports = {
       )
       .setFooter({ text: config.system.footer })
       .setTimestamp(startMs);
+
+    return coreConfig.applyInstitutionThumbnail(embed);
   },
 
   serviceOut(user, startMs, endMs, sessionMinutes, totalMinutes, weeklyMinutes) {
@@ -28,10 +30,9 @@ module.exports = {
     const total = minutesToHM(totalMinutes);
     const week = minutesToHM(weeklyMinutes);
 
-    return new EmbedBuilder()
+    const embed = new EmbedBuilder()
       .setColor(config.colors.danger)
       .setTitle("<:exit:1565446798586282165> Servicio cerrado")
-      .setThumbnail(user.displayAvatarURL({ size: 128 }))
       .setDescription(`<@${user.id}> finalizó su turno.`)
       .addFields(
         { name: "Inicio", value: ts(startMs, "t"), inline: true },
@@ -42,5 +43,7 @@ module.exports = {
       )
       .setFooter({ text: config.system.footer })
       .setTimestamp(endMs);
+
+    return coreConfig.applyInstitutionThumbnail(embed);
   }
 };

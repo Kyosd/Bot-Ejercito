@@ -1,0 +1,705 @@
+// modules/personnel/service.js
+"use strict";
+
+const { EmbedBuilder } = require("discord.js");
+const coreConfig = require("../../core/config");
+const {
+    RANK_HIERARCHY,
+    KNOWN_DIVISIONS,
+    resolveMemberRank,
+    resolveMemberDivision,
+    rankCodeFor
+} = require("../../core/identity");
+
+function normalizeText(text) {
+    return String(text || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim();
+}
+
+/**
+ * Suma meses calendario exactos a un timestamp en milisegundos.
+ * Ej: 31 de enero + 1 mes calendario = 28/29 de febrero (no 30 días fijos).
+ */
+function addCalendarMonths(timestampMs, months = 1) {
+    const base = new Date(Number(timestampMs) || Date.now());
+    const day = base.getDate();
+    const res = new Date(base.getTime());
+    res.setDate(1);
+    res.setMonth(res.getMonth() + months);
+    const maxDay = new Date(res.getFullYear(), res.getMonth() + 1, 0).getDate();
+    res.setDate(Math.min(day, maxDay));
+    return res.getTime();
+}
+
+/**
+ * Resuelve el rol general @EjercitoNacional en el servidor.
+ */
+async function resolveInstitutionalRole(guild) {
+    if (!guild) return null;
+
+    if (coreConfig.roles?.ejercitoNacional) {
+        const byEnv = guild.roles.cache.get(coreConfig.roles.ejercitoNacional)
+            || await guild.roles.fetch(coreConfig.roles.ejercitoNacional).catch(() => null);
+        if (byEnv) return byEnv;
+    }
+
+    if (guild.roles.cache.size <= 1) {
+        await guild.roles.fetch().catch(() => null);
+    }
+
+    const byName = guild.roles.cache.find(r => {
+        const norm = normalizeText(r.name).replace(/\s+/g, "");
+        return norm === "ejercitonacional" || norm.includes("ejercitonacional");
+    });
+    if (byName) return byName;
+
+    const firstVerified = coreConfig.roles?.verifiedRoleIds?.[0];
+    if (firstVerified) {
+        return guild.roles.cache.get(firstVerified)
+            || await guild.roles.fetch(firstVerified).catch(() => null);
+    }
+
+    return null;
+}
+
+/**
+ * Determina todos los roles institucionales que posee un miembro y deben retirarse en una baja.
+ */
+async function collectInstitutionalRolesToRemove(guild, member) {
+    if (!guild || !member) return [];
+
+    const configuredIds = new Set([
+        ...(coreConfig.roles?.verifiedRoleIds || []),
+        ...(coreConfig.roles?.institutionalRoleIds || []),
+        process.env.ROLE_WARNING_1_ID,
+        process.env.ROLE_WARNING_2_ID,
+        process.env.ROLE_WARNING_3_ID
+    ].filter(Boolean));
+
+    const mainRole = await resolveInstitutionalRole(guild);
+    if (mainRole) configuredIds.add(mainRole.id);
+
+    const rankKeywords = RANK_HIERARCHY.flatMap(r => r.keywords.map(k => normalizeText(k)));
+    const divKeywords = KNOWN_DIVISIONS.flatMap(d => d.keywords.map(k => normalizeText(k)));
+
+    const toRemove = [];
+    for (const role of member.roles.cache.values()) {
+        if (role.id === guild.id || role.managed) continue;
+
+        if (configuredIds.has(role.id)) {
+            toRemove.push(role);
+            continue;
+        }
+
+        const roleNorm = normalizeText(role.name);
+        const matchesRank = rankKeywords.some(kw => {
+            const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kw}([\\s_\\-\\[\\](){}|/]|$)`, "i");
+            return regex.test(roleNorm) || roleNorm === kw;
+        });
+        const matchesDiv = divKeywords.some(kw => {
+            const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kw}([\\s_\\-\\[\\](){}|/]|$)`, "i");
+            return regex.test(roleNorm) || roleNorm.includes(kw);
+        });
+
+        if (matchesRank || matchesDiv) {
+            toRemove.push(role);
+        }
+    }
+
+    return toRemove;
+}
+
+async function sendAuditEmbed(bot, embed) {
+    const channelId = coreConfig.channels.dischargesLogs || coreConfig.channels.sanctionsLogs || coreConfig.channels.logs;
+    if (!channelId) return;
+    const channel = await bot.client.channels.fetch(channelId).catch(() => null);
+    if (channel?.isTextBased()) {
+        await channel.send({ embeds: [embed] }).catch(() => null);
+    }
+}
+
+module.exports = {
+    addCalendarMonths,
+    resolveInstitutionalRole,
+    collectInstitutionalRolesToRemove,
+
+    /**
+     * Expira de forma persistente los vetos temporales cuya fecha de finalización ya venció.
+     */
+    async expireVetoes(bot, userId = null) {
+        const now = Date.now();
+        if (userId) {
+            await bot.db.run(
+                `
+                UPDATE institutional_vetoes
+                SET status = 'EXPIRED'
+                WHERE user_id = ? AND veto_type = 'TEMPORAL' AND status = 'ACTIVE' AND end_date IS NOT NULL AND end_date <= ?
+                `,
+                [userId, now]
+            );
+        } else {
+            await bot.db.run(
+                `
+                UPDATE institutional_vetoes
+                SET status = 'EXPIRED'
+                WHERE veto_type = 'TEMPORAL' AND status = 'ACTIVE' AND end_date IS NOT NULL AND end_date <= ?
+                `,
+                [now]
+            );
+        }
+    },
+
+    /**
+     * Obtiene el veto activo (si existe) tras verificar expiraciones persistentes.
+     */
+    async getActiveVeto(bot, userId) {
+        await this.expireVetoes(bot, userId);
+        return bot.db.get(
+            `
+            SELECT * FROM institutional_vetoes
+            WHERE user_id = ? AND status = 'ACTIVE'
+            ORDER BY id DESC LIMIT 1
+            `,
+            [userId]
+        );
+    },
+
+    /**
+     * Verifica si un usuario está impedido de realizar actividades institucionales (baja, veto o bloqueo).
+     */
+    async isBlockedFromActivity(bot, userId) {
+        const veto = await this.getActiveVeto(bot, userId);
+        if (veto) {
+            const endInfo = veto.veto_type === "PERMANENTE"
+                ? "Veto Permanente"
+                : `Veto Temporal hasta <t:${Math.floor(Number(veto.end_date) / 1000)}:F>`;
+            return {
+                blocked: true,
+                source: "VETO",
+                reason: `${endInfo} — ${veto.reason}`
+            };
+        }
+
+        const profile = await bot.db.get(
+            "SELECT institutional_status, discharge_reason FROM soldier_profiles WHERE user_id = ?",
+            [userId]
+        );
+        if (profile && (profile.institutional_status === "BAJA" || profile.institutional_status === "INACTIVO")) {
+            return {
+                blocked: true,
+                source: "BAJA",
+                reason: profile.discharge_reason || "Personal dado de baja / inactivo en la institución."
+            };
+        }
+
+        const blocked = await bot.db.get("SELECT reason FROM hours_blocked WHERE user_id = ?", [userId]);
+        if (blocked) {
+            return {
+                blocked: true,
+                source: "HOURS_BLOCKED",
+                reason: blocked.reason || "Bloqueado por el Alto Mando."
+            };
+        }
+
+        return { blocked: false, source: null, reason: null };
+    },
+
+    /**
+     * Lista a todos los integrantes que poseen actualmente el rol @EjercitoNacional.
+     */
+    async listFactionMembers(bot, guild, filters = {}) {
+        if (!guild) return { role: null, members: [] };
+
+        const role = await resolveInstitutionalRole(guild);
+        if (!role) return { role: null, members: [] };
+
+        await guild.members.fetch().catch(() => null);
+        const roleMembers = Array.from(guild.members.cache.values())
+            .filter(m => !m.user.bot && m.roles.cache.has(role.id));
+
+        const profiles = await bot.db.all("SELECT * FROM soldier_profiles");
+        const profileMap = new Map(profiles.map(p => [p.user_id, p]));
+
+        const warningsRows = await bot.db.all("SELECT soldier_id, warnings FROM soldier_warnings");
+        const warnMap = new Map(warningsRows.map(w => [w.soldier_id, Number(w.warnings || 0)]));
+
+        const activeHours = await bot.db.all("SELECT user_id, paused_at FROM hours_active");
+        const activeMap = new Map(activeHours.map(h => [h.user_id, h]));
+
+        const absencesRows = await bot.db.all("SELECT user_id FROM absences WHERE status = 'ACTIVE'");
+        const absenceSet = new Set(absencesRows.map(a => a.user_id));
+
+        await this.expireVetoes(bot);
+        const vetoesRows = await bot.db.all("SELECT user_id, veto_type FROM institutional_vetoes WHERE status = 'ACTIVE'");
+        const vetoMap = new Map(vetoesRows.map(v => [v.user_id, v]));
+
+        let list = roleMembers.map(member => {
+            const p = profileMap.get(member.id);
+            const resolvedRank = resolveMemberRank(member);
+            const resolvedDiv = resolveMemberDivision(member, p?.division || "Infantería");
+            const rankName = resolvedRank.rank || p?.rank || "Recluta";
+            const rankCode = resolvedRank.code || p?.rank_code || rankCodeFor(rankName);
+
+            let status = p?.institutional_status || "ACTIVO";
+            if (vetoMap.has(member.id)) status = `VETADO (${vetoMap.get(member.id).veto_type})`;
+            else if (status === "BAJA" || status === "INACTIVO") status = "BAJA / INACTIVO";
+            else if (absenceSet.has(member.id)) status = "AUSENTE";
+            else if (activeMap.has(member.id)) status = activeMap.get(member.id).paused_at ? "EN PAUSA" : "EN SERVICIO";
+            else status = "ACTIVO";
+
+            return {
+                userId: member.id,
+                username: member.user.username,
+                tag: member.user.tag || member.user.username,
+                displayName: p?.display_name || member.displayName || member.user.username,
+                plate: p?.plate || null,
+                division: resolvedDiv,
+                rank: rankName,
+                rankLevel: resolvedRank.level || 10,
+                rankCode,
+                joinedAt: p?.joined_at || member.joinedTimestamp || null,
+                status,
+                warnings: warnMap.get(member.id) || 0,
+                verified: Boolean(p?.verified_at)
+            };
+        });
+
+        if (filters.division && filters.division !== "ALL") {
+            const divNorm = normalizeText(filters.division);
+            list = list.filter(m => normalizeText(m.division) === divNorm);
+        }
+
+        if (filters.rank && filters.rank !== "ALL") {
+            const rankNorm = normalizeText(filters.rank);
+            list = list.filter(m => normalizeText(m.rank) === rankNorm);
+        }
+
+        if (filters.search) {
+            const q = normalizeText(filters.search);
+            list = list.filter(m =>
+                normalizeText(m.username).includes(q) ||
+                normalizeText(m.displayName).includes(q) ||
+                normalizeText(m.plate || "").includes(q) ||
+                m.userId.includes(q)
+            );
+        }
+
+        list.sort((a, b) => b.rankLevel - a.rankLevel || a.displayName.localeCompare(b.displayName, "es"));
+
+        return { role, members: list };
+    },
+
+    /**
+     * Obtiene la ficha completa de un usuario (incluso si ya fue dado de baja).
+     */
+    async getMemberSnapshot(bot, guild, userId) {
+        const user = await bot.client.users.fetch(userId).catch(() => null);
+        const member = guild
+            ? (guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null))
+            : null;
+        const profile = await bot.db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
+        const warnRow = await bot.db.get("SELECT warnings FROM soldier_warnings WHERE soldier_id = ?", [userId]);
+        const activeVeto = await this.getActiveVeto(bot, userId);
+        const mainRole = guild ? await resolveInstitutionalRole(guild) : null;
+        const hasFactionRole = Boolean(member && mainRole && member.roles.cache.has(mainRole.id));
+
+        const resolvedRank = member ? resolveMemberRank(member) : null;
+        const resolvedDiv = member ? resolveMemberDivision(member, profile?.division || "Infantería") : null;
+
+        const rank = resolvedRank?.rank || profile?.rank || "Recluta";
+        const rankCode = resolvedRank?.code || profile?.rank_code || rankCodeFor(rank);
+        const division = resolvedDiv || profile?.division || "Infantería";
+
+        return {
+            userId,
+            user,
+            member,
+            username: user?.username || profile?.display_name || userId,
+            tag: user?.tag || user?.username || userId,
+            displayName: profile?.display_name || member?.displayName || user?.username || "No registrado",
+            plate: profile?.plate || null,
+            rank,
+            rankCode,
+            division,
+            joinedAt: profile?.joined_at || member?.joinedTimestamp || null,
+            institutionalStatus: profile?.institutional_status || (hasFactionRole ? "ACTIVE" : "INACTIVE"),
+            hasFactionRole,
+            warnings: Number(warnRow?.warnings || 0),
+            activeVeto,
+            profile
+        };
+    },
+
+    /**
+     * Ejecuta la baja institucional de un integrante de forma transaccional y segura.
+     */
+    async executeDischarge(bot, options) {
+        const {
+            guild,
+            targetUserId,
+            actorId,
+            actorTag,
+            reason,
+            dischargeType = "ADMINISTRATIVA",
+            skipNotify = false
+        } = options;
+
+        const now = Date.now();
+        const snapshot = await this.getMemberSnapshot(bot, guild, targetUserId);
+        const rolesToRemove = (guild && snapshot.member)
+            ? await collectInstitutionalRolesToRemove(guild, snapshot.member)
+            : [];
+        const removedRoleIds = rolesToRemove.map(r => r.id);
+
+        const txResult = await bot.db.transaction(async (tx) => {
+            const existingProfile = await tx.get(
+                "SELECT * FROM soldier_profiles WHERE user_id = ?",
+                [targetUserId]
+            );
+
+            // Idempotencia para baja automática por 3/3 advertencias
+            if (dischargeType === "AUTOMATICA_3_ADV" && existingProfile?.institutional_status === "BAJA") {
+                return { alreadyDischarged: true, profile: existingProfile };
+            }
+
+            await tx.run(
+                `
+                INSERT INTO soldier_profiles (
+                    user_id, rank, division, joined_at, medals, display_name, plate, rank_code,
+                    institutional_status, discharged_at, discharged_by, discharge_reason, discharge_type
+                )
+                VALUES (?, ?, ?, ?, '[]', ?, ?, ?, 'BAJA', ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    institutional_status = 'BAJA',
+                    discharged_at = excluded.discharged_at,
+                    discharged_by = excluded.discharged_by,
+                    discharge_reason = excluded.discharge_reason,
+                    discharge_type = excluded.discharge_type
+                `,
+                [
+                    targetUserId,
+                    snapshot.rank,
+                    snapshot.division,
+                    snapshot.joinedAt || now,
+                    snapshot.displayName,
+                    snapshot.plate,
+                    snapshot.rankCode,
+                    now,
+                    actorId,
+                    reason,
+                    dischargeType
+                ]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO hours_blocked (user_id, reason, blocked_by, blocked_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    reason = excluded.reason,
+                    blocked_by = excluded.blocked_by,
+                    blocked_at = excluded.blocked_at
+                `,
+                [targetUserId, `BAJA (${dischargeType}): ${reason}`, actorId, now]
+            );
+
+            // Cerrar turno activo si estaba en servicio
+            const active = await tx.get("SELECT * FROM hours_active WHERE user_id = ?", [targetUserId]);
+            if (active) {
+                const minutes = Math.max(1, Math.floor((now - Number(active.start)) / 60000));
+                await tx.run(
+                    'INSERT INTO hours_sessions (user_id, start, "end", duration) VALUES (?, ?, ?, ?)',
+                    [targetUserId, active.start, now, minutes]
+                );
+                await tx.run("DELETE FROM hours_active WHERE user_id = ?", [targetUserId]);
+            }
+
+            await tx.run(
+                `
+                INSERT INTO institutional_discharges (
+                    user_id, user_tag, display_name, plate, rank, division,
+                    discharge_type, reason, issued_by, issued_by_tag, removed_roles, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `,
+                [
+                    targetUserId,
+                    snapshot.tag,
+                    snapshot.displayName,
+                    snapshot.plate,
+                    snapshot.rank,
+                    snapshot.division,
+                    dischargeType,
+                    reason,
+                    actorId,
+                    actorTag,
+                    JSON.stringify(removedRoleIds),
+                    now
+                ]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO personnel_audit_logs (action, actor_id, actor_tag, target_user_id, detail, metadata, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                `,
+                [
+                    "BAJA_INSTITUCIONAL",
+                    actorId,
+                    actorTag,
+                    targetUserId,
+                    `[${dischargeType}] ${reason}`,
+                    JSON.stringify({ removedRoleIds, rank: snapshot.rank, division: snapshot.division }),
+                    now
+                ]
+            );
+
+            return { alreadyDischarged: false };
+        });
+
+        if (txResult.alreadyDischarged) {
+            return { alreadyDischarged: true, removedRoleIds: [], snapshot };
+        }
+
+        // Retirar roles de Discord fuera de la transacción SQL
+        const actuallyRemoved = [];
+        if (snapshot.member && rolesToRemove.length > 0) {
+            for (const role of rolesToRemove) {
+                try {
+                    await snapshot.member.roles.remove(role.id, `Baja institucional (${dischargeType}): ${reason}`);
+                    actuallyRemoved.push(role.id);
+                } catch (err) {
+                    console.warn(`[personnel] No se pudo retirar rol ${role.id} a ${targetUserId}:`, err.message);
+                }
+            }
+        }
+
+        // Actualizar panel en vivo de horas si corresponde
+        try {
+            await bot.modules?.hours?.livePanel?.update(bot);
+        } catch (_) {}
+
+        // Notificar al integrante por DM
+        if (!skipNotify && snapshot.user) {
+            await snapshot.user.send(
+                `📋 **Notificación Institucional — Baja del Ejército Nacional**\n\n` +
+                `Se ha procesado tu baja institucional.\n` +
+                `• **Tipo de baja:** ${dischargeType}\n` +
+                `• **Motivo:** ${reason}\n` +
+                `• **Responsable:** <@${actorId}>\n` +
+                `• **Fecha:** <t:${Math.floor(now / 1000)}:F>\n\n` +
+                `Tus roles institucionales han sido retirados. Tu expediente e historial permanecen archivados.`
+            ).catch(() => null);
+        }
+
+        // Auditoría en canal
+        const auditEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.danger)
+            .setTitle("📤 BAJA INSTITUCIONAL EJECUTADA")
+            .setDescription(
+                `**Integrante:** <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `**Identidad:** ${snapshot.plate ? `\`[${snapshot.plate}] ${snapshot.displayName} ${snapshot.rankCode}\`` : snapshot.displayName}\n` +
+                `**Rango / División:** ${snapshot.rank} • ${snapshot.division}\n` +
+                `**Tipo de Baja:** \`${dischargeType}\`\n` +
+                `**Motivo:** ${reason}\n` +
+                `**Roles retirados:** ${actuallyRemoved.length > 0 ? actuallyRemoved.map(id => `<@&${id}>`).join(", ") : "Ninguno / No disponible"}\n` +
+                `**Responsable:** <@${actorId}>`
+            )
+            .setFooter({ text: "Comando de Personal • Auditoría Institucional" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(auditEmbed);
+
+        await sendAuditEmbed(bot, auditEmbed);
+
+        return { alreadyDischarged: false, removedRoleIds: actuallyRemoved, snapshot, timestamp: now };
+    },
+
+    /**
+     * Aplica un veto institucional (TEMPORAL o PERMANENTE). Nunca banea del servidor.
+     */
+    async applyVeto(bot, options) {
+        const {
+            guild,
+            targetUserId,
+            actorId,
+            actorTag,
+            vetoType,
+            reason,
+            startDate = Date.now(),
+            endDate = null
+        } = options;
+
+        const now = Date.now();
+        const user = await bot.client.users.fetch(targetUserId).catch(() => null);
+        const userTag = user?.tag || user?.username || targetUserId;
+
+        const vetoRecord = await bot.db.transaction(async (tx) => {
+            // Expirar o reemplazar vetos previos activos al aplicar uno nuevo
+            await tx.run(
+                `
+                UPDATE institutional_vetoes
+                SET status = 'SUPERSEDED', lifted_by = ?, lifted_at = ?, lift_reason = 'Reemplazado por nuevo veto'
+                WHERE user_id = ? AND status = 'ACTIVE'
+                `,
+                [actorId, now, targetUserId]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO institutional_vetoes (
+                    user_id, user_tag, veto_type, reason, start_date, end_date,
+                    issued_by, issued_by_tag, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                `,
+                [targetUserId, userTag, vetoType, reason, startDate, endDate, actorId, actorTag, now]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO hours_blocked (user_id, reason, blocked_by, blocked_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    reason = excluded.reason,
+                    blocked_by = excluded.blocked_by,
+                    blocked_at = excluded.blocked_at
+                `,
+                [targetUserId, `VETO ${vetoType}: ${reason}`, actorId, now]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO personnel_audit_logs (action, actor_id, actor_tag, target_user_id, detail, metadata, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                `,
+                [
+                    `VETO_${vetoType}`,
+                    actorId,
+                    actorTag,
+                    targetUserId,
+                    reason,
+                    JSON.stringify({ startDate, endDate }),
+                    now
+                ]
+            );
+
+            return tx.get(
+                "SELECT * FROM institutional_vetoes WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1",
+                [targetUserId]
+            );
+        });
+
+        const endText = vetoType === "PERMANENTE"
+            ? "Permanente"
+            : `<t:${Math.floor(Number(endDate) / 1000)}:F> (<t:${Math.floor(Number(endDate) / 1000)}:R>)`;
+
+        if (user) {
+            await user.send(
+                `⛔ **Veto Institucional Aplicado — Ejército Nacional**\n\n` +
+                `• **Tipo:** ${vetoType}\n` +
+                `• **Motivo:** ${reason}\n` +
+                `• **Vigencia:** ${endText}\n` +
+                `• **Responsable:** <@${actorId}>\n\n` +
+                `No podrás reincorporarte mediante el sistema de verificación mientras el veto esté vigente.`
+            ).catch(() => null);
+        }
+
+        const auditEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.danger)
+            .setTitle(`🚫 VETO INSTITUCIONAL (${vetoType})`)
+            .setDescription(
+                `**Integrante:** <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `**Tipo:** \`${vetoType}\`\n` +
+                `**Inicio:** <t:${Math.floor(Number(startDate) / 1000)}:F>\n` +
+                `**Finalización:** ${endText}\n` +
+                `**Motivo:** ${reason}\n` +
+                `**Responsable:** <@${actorId}>`
+            )
+            .setFooter({ text: "Comando de Personal • Registro de Vetos" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(auditEmbed);
+
+        await sendAuditEmbed(bot, auditEmbed);
+
+        return vetoRecord;
+    },
+
+    /**
+     * Retira un veto activo de forma auditada. No restaura roles automáticamente.
+     */
+    async liftVeto(bot, options) {
+        const { targetUserId, actorId, actorTag, reason } = options;
+        const now = Date.now();
+
+        const active = await this.getActiveVeto(bot, targetUserId);
+        if (!active) return { lifted: false, message: "El usuario no posee ningún veto activo." };
+
+        await bot.db.transaction(async (tx) => {
+            await tx.run(
+                `
+                UPDATE institutional_vetoes
+                SET status = 'LIFTED', lifted_by = ?, lifted_at = ?, lift_reason = ?
+                WHERE id = ?
+                `,
+                [actorId, now, reason, active.id]
+            );
+
+            await tx.run(
+                "DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE 'VETO %'",
+                [targetUserId]
+            );
+
+            await tx.run(
+                `
+                INSERT INTO personnel_audit_logs (action, actor_id, actor_tag, target_user_id, detail, metadata, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                `,
+                [
+                    "VETO_RETIRADO",
+                    actorId,
+                    actorTag,
+                    targetUserId,
+                    reason,
+                    JSON.stringify({ vetoId: active.id, previousType: active.veto_type }),
+                    now
+                ]
+            );
+        });
+
+        const auditEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.success)
+            .setTitle("✅ VETO INSTITUCIONAL RETIRADO")
+            .setDescription(
+                `**Usuario:** <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `**Veto anterior:** \`${active.veto_type}\`\n` +
+                `**Motivo del retiro:** ${reason}\n` +
+                `**Responsable:** <@${actorId}>`
+            )
+            .setFooter({ text: "Comando de Personal • Auditoría de Vetos" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(auditEmbed);
+
+        await sendAuditEmbed(bot, auditEmbed);
+
+        return { lifted: true, previousVeto: active };
+    },
+
+    /**
+     * Devuelve el historial completo de bajas, vetos, sanciones y auditoría de un usuario.
+     */
+    async getFullHistory(bot, userId) {
+        await this.expireVetoes(bot, userId);
+
+        const [discharges, vetoes, sanctions, auditLogs] = await Promise.all([
+            bot.db.all("SELECT * FROM institutional_discharges WHERE user_id = ? ORDER BY created_at DESC", [userId]),
+            bot.db.all("SELECT * FROM institutional_vetoes WHERE user_id = ? ORDER BY created_at DESC", [userId]),
+            bot.db.all("SELECT * FROM sanctions WHERE soldier_id = ? ORDER BY id DESC", [userId]),
+            bot.db.all("SELECT * FROM personnel_audit_logs WHERE target_user_id = ? ORDER BY created_at DESC LIMIT 20", [userId])
+        ]);
+
+        return { discharges, vetoes, sanctions, auditLogs };
+    }
+};

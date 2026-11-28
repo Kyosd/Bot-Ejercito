@@ -2,6 +2,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const config = require("../config");
+const coreConfig = require("../../../core/config");
 const { minutesToHM, rel, ts, toInt } = require("../utils");
 
 function sessionMinutes(active) {
@@ -40,7 +41,6 @@ module.exports = {
         const embed = new EmbedBuilder()
             .setColor(config.colors.embed)
             .setTitle(`<:status:1565445915781763336> Estado de servicio — ${user.displayName || user.username}`)
-            .setThumbnail(user.displayAvatarURL({ size: 128 }))
             .addFields(
                 { name: "Estado", value: estado, inline: false },
                 { name: "Turno actual", value: `**${live.text}**`, inline: true },
@@ -49,6 +49,8 @@ module.exports = {
             )
             .setFooter({ text: config.system.footer })
             .setTimestamp();
+
+        coreConfig.applyInstitutionThumbnail(embed);
 
         return interaction.reply({ embeds: [embed], ephemeral: true });
     }

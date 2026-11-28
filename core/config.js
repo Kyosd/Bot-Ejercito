@@ -3,8 +3,15 @@
 
 require("dotenv").config();
 
+function splitIds(value) {
+    return String(value || "")
+        .split(",")
+        .map(id => id.trim())
+        .filter(Boolean);
+}
+
 const parsedGenerals = (process.env.GENERALS_IDS || process.env.ALTO_MANDO_IDS)
-    ? (process.env.GENERALS_IDS || process.env.ALTO_MANDO_IDS).split(",").map(id => id.trim()).filter(Boolean)
+    ? splitIds(process.env.GENERALS_IDS || process.env.ALTO_MANDO_IDS)
     : [
         "1398131944872480890",
         "1420882354775527484",
@@ -25,8 +32,13 @@ const chVerifyRequests = process.env.CHANNEL_VERIFY_REQUESTS || process.env.CHAN
 const chVerifyPanel = process.env.CHANNEL_VERIFY_PANEL || process.env.CHANNEL_VERIFICATION_PANEL || chHoursPanel;
 const chArrests = process.env.CHANNEL_ARRESTS || chSanctions;
 const chSupplies = process.env.CHANNEL_SUPPLIES || null;
+const chSuppliesThreads = process.env.CHANNEL_SUPPLIES_THREADS || chSupplies;
 const chAbsencesPanel = process.env.CHANNEL_ABSENCES_PANEL || process.env.CHANNEL_ABSENCES || chHoursPanel;
 const chVerifyRejections = process.env.CHANNEL_VERIFY_REJECTIONS || process.env.CHANNEL_VERIFICATION_REJECTIONS || null;
+const chPersonnelPanel = process.env.CHANNEL_PERSONNEL_PANEL || null;
+const chDischargesLogs = process.env.CHANNEL_DISCHARGES_LOGS || chSanctionsLogs || chLogs;
+
+const institutionShieldUrl = (process.env.INSTITUTION_SHIELD_URL || "").trim() || null;
 
 const config = {
     token: process.env.DISCORD_TOKEN,
@@ -34,8 +46,19 @@ const config = {
     clientId: process.env.CLIENT_ID,
     databaseUrl: process.env.DATABASE_URL || null,
 
+    // Identidad visual institucional centralizada (Fase 5)
+    institutionShieldUrl,
+
     // Mandos y oficiales autorizados (IDs de roles o usuarios)
     generals: parsedGenerals,
+
+    // Roles institucionales centrales
+    roles: {
+        ejercitoNacional: (process.env.ROLE_EJERCITO_NACIONAL_ID || "").trim() || null,
+        verifiedRoleIds: splitIds(process.env.VERIFIED_ROLE_IDS),
+        unverifiedRoleIds: splitIds(process.env.UNVERIFIED_ROLE_IDS),
+        institutionalRoleIds: splitIds(process.env.INSTITUTIONAL_ROLE_IDS)
+    },
 
     // Canales del servidor accesibles tanto por nombre tradicional como por nombre claro
     channels: {
@@ -50,9 +73,12 @@ const config = {
         verifyRejections: chVerifyRejections,
         arrests: chArrests,
         supplies: chSupplies,
+        suppliesThreads: chSuppliesThreads,
         sanctions: chSanctions,
         sanctionsLogs: chSanctionsLogs,
         absencesPanel: chAbsencesPanel,
+        personnelPanel: chPersonnelPanel,
+        dischargesLogs: chDischargesLogs,
 
         // Compatibilidad con código existente
         principal: chHoursPanel,
@@ -72,6 +98,16 @@ const config = {
         danger: "#8b1e1e",
         success: "#4b8b3b",
         militaryGold: "#d4af37"
+    },
+
+    /**
+     * Aplica el escudo oficial de la institución como thumbnail si está configurado en INSTITUTION_SHIELD_URL.
+     */
+    applyInstitutionThumbnail(embed) {
+        if (embed && config.institutionShieldUrl) {
+            embed.setThumbnail(config.institutionShieldUrl);
+        }
+        return embed;
     },
 
     // Verificador universal de permisos de Mando / General

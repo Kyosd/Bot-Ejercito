@@ -115,9 +115,25 @@ class Database {
                 issued_by TEXT NOT NULL,
                 issued_by_tag TEXT NOT NULL,
                 timestamp ${intBig} NOT NULL,
-                status TEXT DEFAULT 'ACTIVE'
+                status TEXT DEFAULT 'ACTIVE',
+                sanction_type TEXT DEFAULT 'WARNING',
+                observations TEXT DEFAULT NULL,
+                revoked_by TEXT DEFAULT NULL,
+                revoked_at ${intBig} DEFAULT NULL,
+                revoke_reason TEXT DEFAULT NULL
             );
         `);
+
+        const sanctionAlters = [
+            "ALTER TABLE sanctions ADD COLUMN sanction_type TEXT DEFAULT 'WARNING'",
+            "ALTER TABLE sanctions ADD COLUMN observations TEXT DEFAULT NULL",
+            `ALTER TABLE sanctions ADD COLUMN revoked_by TEXT DEFAULT NULL`,
+            `ALTER TABLE sanctions ADD COLUMN revoked_at ${intBig} DEFAULT NULL`,
+            "ALTER TABLE sanctions ADD COLUMN revoke_reason TEXT DEFAULT NULL"
+        ];
+        for (const sql of sanctionAlters) {
+            try { await this.exec(sql); } catch (_) {}
+        }
 
         await this.exec(`
             CREATE TABLE IF NOT EXISTS soldier_warnings (
@@ -139,7 +155,7 @@ class Database {
             );
         `);
 
-        // 3. EXPEDIENTES MILITARES (NUEVO)
+        // 3. EXPEDIENTES MILITARES
         await this.exec(`
             CREATE TABLE IF NOT EXISTS soldier_profiles (
                 user_id TEXT PRIMARY KEY,
@@ -151,7 +167,7 @@ class Database {
             );
         `);
 
-        // 4. CONVOCATORIAS TÁCTICAS (NUEVO)
+        // 4. CONVOCATORIAS TÁCTICAS
         await this.exec(`
             CREATE TABLE IF NOT EXISTS convocations (
                 id ${pkAuto},
@@ -178,7 +194,7 @@ class Database {
             );
         `);
 
-        // 5. SISTEMA DE TICKETS (NUEVO)
+        // 5. SISTEMA DE TICKETS
         await this.exec(`
             CREATE TABLE IF NOT EXISTS tickets (
                 id ${pkAuto},
@@ -303,7 +319,6 @@ class Database {
             );
         `);
 
-        // Migración suave: Agregar category_name si la tabla ya existía
         try {
             await this.exec("ALTER TABLE ticket_sections ADD COLUMN category_name TEXT DEFAULT NULL;");
         } catch (_) {}
@@ -315,7 +330,12 @@ class Database {
             "ALTER TABLE soldier_profiles ADD COLUMN plate TEXT DEFAULT NULL",
             "ALTER TABLE soldier_profiles ADD COLUMN rank_code TEXT DEFAULT NULL",
             "ALTER TABLE soldier_profiles ADD COLUMN verified_at " + intBig + " DEFAULT NULL",
-            "ALTER TABLE soldier_profiles ADD COLUMN verified_by TEXT DEFAULT NULL"
+            "ALTER TABLE soldier_profiles ADD COLUMN verified_by TEXT DEFAULT NULL",
+            "ALTER TABLE soldier_profiles ADD COLUMN institutional_status TEXT DEFAULT 'ACTIVE'",
+            "ALTER TABLE soldier_profiles ADD COLUMN discharged_at " + intBig + " DEFAULT NULL",
+            "ALTER TABLE soldier_profiles ADD COLUMN discharged_by TEXT DEFAULT NULL",
+            "ALTER TABLE soldier_profiles ADD COLUMN discharge_reason TEXT DEFAULT NULL",
+            "ALTER TABLE soldier_profiles ADD COLUMN discharge_type TEXT DEFAULT NULL"
         ];
         for (const sql of profileAlters) {
             try { await this.exec(sql); } catch (_) {}
@@ -352,7 +372,6 @@ class Database {
             );
         `);
 
-        // Migración suave: Agregar civilian_name si la tabla arrests ya existía
         try {
             await this.exec("ALTER TABLE arrests ADD COLUMN civilian_name TEXT DEFAULT 'Civil no identificado';");
         } catch (_) {}
@@ -385,6 +404,71 @@ class Database {
                 status TEXT DEFAULT 'ACTIVE',
                 created_at ${intBig} NOT NULL,
                 ended_at ${intBig} DEFAULT NULL
+            );
+        `);
+
+        // 8. HILOS PERSONALES DE ABASTECIMIENTO (FASE 3)
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS supply_threads (
+                id ${pkAuto},
+                user_id TEXT UNIQUE NOT NULL,
+                channel_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                mode TEXT DEFAULT 'thread',
+                status TEXT DEFAULT 'ACTIVE',
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL
+            );
+        `);
+
+        // 9. BAJAS, VETOS Y AUDITORÍA DE PERSONAL (FASES 2, 4 y 6)
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS institutional_discharges (
+                id ${pkAuto},
+                user_id TEXT NOT NULL,
+                user_tag TEXT NOT NULL,
+                display_name TEXT DEFAULT NULL,
+                plate TEXT DEFAULT NULL,
+                rank TEXT DEFAULT NULL,
+                division TEXT DEFAULT NULL,
+                discharge_type TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                issued_by TEXT NOT NULL,
+                issued_by_tag TEXT NOT NULL,
+                removed_roles TEXT DEFAULT '[]',
+                created_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS institutional_vetoes (
+                id ${pkAuto},
+                user_id TEXT NOT NULL,
+                user_tag TEXT NOT NULL,
+                veto_type TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                start_date ${intBig} NOT NULL,
+                end_date ${intBig} DEFAULT NULL,
+                issued_by TEXT NOT NULL,
+                issued_by_tag TEXT NOT NULL,
+                status TEXT DEFAULT 'ACTIVE',
+                lifted_by TEXT DEFAULT NULL,
+                lifted_at ${intBig} DEFAULT NULL,
+                lift_reason TEXT DEFAULT NULL,
+                created_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS personnel_audit_logs (
+                id ${pkAuto},
+                action TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                actor_tag TEXT NOT NULL,
+                target_user_id TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                metadata TEXT DEFAULT '{}',
+                created_at ${intBig} NOT NULL
             );
         `);
 
@@ -434,6 +518,61 @@ class Database {
             return this.client.query(sql);
         }
         return this.db.exec(sql);
+    }
+
+    /**
+     * Ejecuta múltiples operaciones de base de datos de forma atómica.
+     */
+    async transaction(callback) {
+        if (this.type === "postgres") {
+            const client = await this.client.connect();
+            const tx = {
+                type: "postgres",
+                get: async (sql, params = []) => {
+                    const res = await client.query(this._formatSql(sql), params);
+                    return res.rows[0] || null;
+                },
+                all: async (sql, params = []) => {
+                    const res = await client.query(this._formatSql(sql), params);
+                    return res.rows || [];
+                },
+                run: async (sql, params = []) => {
+                    const res = await client.query(this._formatSql(sql), params);
+                    return { changes: res.rowCount, rowCount: res.rowCount, rows: res.rows };
+                },
+                exec: async (sql) => client.query(sql)
+            };
+
+            try {
+                await client.query("BEGIN");
+                const result = await callback(tx);
+                await client.query("COMMIT");
+                return result;
+            } catch (err) {
+                await client.query("ROLLBACK").catch(() => null);
+                throw err;
+            } finally {
+                client.release();
+            }
+        }
+
+        const tx = {
+            type: "sqlite",
+            get: (sql, params = []) => this.db.get(sql, params),
+            all: (sql, params = []) => this.db.all(sql, params),
+            run: (sql, params = []) => this.db.run(sql, params),
+            exec: (sql) => this.db.exec(sql)
+        };
+
+        await this.db.exec("BEGIN IMMEDIATE;");
+        try {
+            const result = await callback(tx);
+            await this.db.exec("COMMIT;");
+            return result;
+        } catch (err) {
+            await this.db.exec("ROLLBACK;").catch(() => null);
+            throw err;
+        }
     }
 }
 

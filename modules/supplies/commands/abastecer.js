@@ -4,6 +4,7 @@ const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
 const { getWeekStart } = require("../../../core/week");
 const { rankCodeFor, resolveMemberRank } = require("../../../core/identity");
+const suppliesService = require("../service");
 
 const TIPOS = ["Munición", "Combustible", "Médico", "Equipo", "Carga mixta"];
 
@@ -47,6 +48,18 @@ module.exports = {
                 content: "<:forbidden:1568246186702274733> Solo el Alto Mando puede registrar abastecimientos de otro soldado.",
                 ephemeral: true
             });
+        }
+
+        // CANDADO INSTITUCIONAL (Baja, Veto o Bloqueo)
+        const personnelService = bot.modules?.personnel?.service;
+        if (personnelService) {
+            const block = await personnelService.isBlockedFromActivity(bot, actor.id);
+            if (block.blocked) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> **Acceso Denegado:** ${isSelf ? "Tu estado institucional actual impide" : `El estado de <@${actor.id}> impide`} registrar abastecimientos (${block.reason}).`,
+                    ephemeral: true
+                });
+            }
         }
 
         // CANDADO DE AUSENCIA MILITAR
@@ -110,7 +123,6 @@ module.exports = {
         const embed = new EmbedBuilder()
             .setColor(coreConfig.colors.success)
             .setTitle("<:inventory:1568241632489508945> ABASTECIMIENTO LOGÍSTICO REGISTRADO")
-            .setThumbnail(actor.displayAvatarURL ? actor.displayAvatarURL({ size: 128 }) : null)
             .addFields(
                 { name: "Soldado", value: `${identity}\n<@${actor.id}>`, inline: true },
                 { name: "Tipo de Carga", value: `**${tipo}**`, inline: true },
@@ -123,6 +135,25 @@ module.exports = {
             .setFooter({ text: `Registrado por: ${interaction.user.tag || interaction.user.username} • Ejército Nacional` })
             .setTimestamp();
 
+        coreConfig.applyInstitutionThumbnail(embed);
+
+        // Publicar automáticamente en el hilo personal de abastecimiento del soldado
+        if (interaction.guild) {
+            const threadRes = await suppliesService.getOrCreateUserSupplyThread(bot, interaction.guild, actor.id);
+            if (threadRes.thread?.isTextBased?.()) {
+                await threadRes.thread.send({
+                    embeds: [embed],
+                    files: evidencia.contentType?.startsWith("image/") ? [] : [evidencia]
+                });
+
+                return interaction.reply({
+                    content: `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en tu hilo personal: <#${threadRes.thread.id}>.`,
+                    ephemeral: true
+                });
+            }
+        }
+
+        // Fallback si no se pudo resolver el hilo personal
         const targetChannelId = coreConfig.channels.supplies;
         if (targetChannelId && interaction.guild && targetChannelId !== interaction.channelId) {
             const targetChannel = interaction.guild.channels.cache.get(targetChannelId)

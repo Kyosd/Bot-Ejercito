@@ -196,12 +196,12 @@ async function handleModal(bot, interaction) {
         if (footerText) {
             embed.setFooter({
                 text: `${footerText} • Emitido por ${interaction.user.tag || interaction.user.username}`,
-                iconURL: interaction.user.displayAvatarURL({ size: 64 })
+                iconURL: coreConfig.institutionShieldUrl || undefined
             });
         } else {
             embed.setFooter({
                 text: `Comando General • Emitido por ${interaction.user.tag || interaction.user.username}`,
-                iconURL: interaction.user.displayAvatarURL({ size: 64 })
+                iconURL: coreConfig.institutionShieldUrl || undefined
             });
         }
 
@@ -213,6 +213,8 @@ async function handleModal(bot, interaction) {
         // Miniatura
         if (thumbUrl && isValidHttpUrl(thumbUrl)) {
             embed.setThumbnail(thumbUrl);
+        } else {
+            coreConfig.applyInstitutionThumbnail(embed);
         }
 
         await channel.send({ embeds: [embed] });

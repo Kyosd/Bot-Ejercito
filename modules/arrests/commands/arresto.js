@@ -70,6 +70,18 @@ module.exports = {
         }
         const participatingSoldiers = Array.from(soldiersMap.values());
 
+        // CANDADO INSTITUCIONAL (Baja / Veto / Bloqueo)
+        const personnelService = bot.modules?.personnel?.service;
+        if (personnelService) {
+            for (const soldier of participatingSoldiers) {
+                const block = await personnelService.isBlockedFromActivity(bot, soldier.id);
+                if (block.blocked) {
+                    const isSelf = soldier.id === interaction.user.id;
+                    return interaction.editReply({ content: `<a:warning:1565451290367107092> **Acceso Denegado:** ${isSelf ? "Tu estado institucional impide" : `El estado de <@${soldier.id}> impide`} registrar arrestos (${block.reason}).` });
+                }
+            }
+        }
+
         // CANDADO DE AUSENCIA MILITAR
         const absenceService = bot.modules?.absences?.service;
         if (absenceService) {
@@ -168,7 +180,6 @@ module.exports = {
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
             .setTitle("<a:siren:1565823848610406523> PROCEDIMIENTO DE ARRESTO CIVIL REGISTRADO")
             .setDescription("Se ha asentado oficialmente en el sistema táctico la captura de un civil infractor.")
-            .setThumbnail(interaction.user.displayAvatarURL ? interaction.user.displayAvatarURL({ size: 128 }) : null)
             .addFields(
                 { name: "<:arrested:1565457686806397093> Sujeto arrestado", value: `**${civil}**`, inline: true },
                 { name: "<a:law:1563959904178536489> Artículo / Infracción", value: `**${articulo}**`, inline: true }
@@ -199,6 +210,7 @@ module.exports = {
         embed
             .setFooter({ text: `Registrado por: ${interaction.user.tag || interaction.user.username} • Ejército Nacional` })
             .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(embed);
 
         // 5. Determinar canal de destino (SOLO se envía 1 vez)
         const targetChannelId = config.channel;

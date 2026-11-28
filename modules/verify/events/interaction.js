@@ -8,7 +8,7 @@ module.exports = {
     async execute(bot, interaction) {
         try {
             if (interaction.isButton() && interaction.customId === "VERIFY_OPEN") {
-                return service.openModal(interaction);
+                return service.openModal(interaction, bot);
             }
             if (interaction.isModalSubmit() && interaction.customId === "VERIFY_MODAL") {
                 return service.submitRequest(bot, interaction);
