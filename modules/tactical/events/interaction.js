@@ -61,7 +61,7 @@ module.exports = {
                     .setColor("#ff0000")
 
                     .setTitle(
-                        "<a:siren:1568246186702274733> ACTIVACIÓN GENERAL DE FUERZAS <a:siren:1568246186702274733>"
+                        "<a:siren:1565823848610406523> ACTIVACIÓN GENERAL DE FUERZAS <a:siren:1565823848610406523>"
                     )
 
                     .setDescription(
