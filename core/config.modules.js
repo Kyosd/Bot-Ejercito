@@ -11,6 +11,7 @@ module.exports = {
         "supplies",
         "absences",
         "personnel",
-        "permissions"
+        "permissions",
+        "recruitment"
     ]
 };

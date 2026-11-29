@@ -578,6 +578,90 @@ class Database {
             );
         `);
 
+        // 13. MÓDULO DE RECLUTAMIENTO, FORMULARIOS Y GESTIÓN DE CITAS
+        // Sincronizar esquemas (si existían tablas antiguas vacías, actualizar estructura)
+        try {
+            const procCols = await this.all("PRAGMA table_info(recruitment_processes);");
+            if (procCols && procCols.length > 0 && !procCols.some(c => c.name === "applicant_id")) {
+                const count = await this.get("SELECT COUNT(*) as cnt FROM recruitment_processes;");
+                if (!count || count.cnt === 0) {
+                    await this.exec("DROP TABLE IF EXISTS recruitment_appointments;");
+                    await this.exec("DROP TABLE IF EXISTS recruitment_phase_submissions;");
+                    await this.exec("DROP TABLE IF EXISTS recruitment_processes;");
+                }
+            }
+        } catch (_) {}
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_processes (
+                id ${pkAuto},
+                ticket_id INTEGER NOT NULL,
+                channel_id TEXT NOT NULL,
+                applicant_id TEXT NOT NULL,
+                applicant_tag TEXT NOT NULL,
+                status TEXT DEFAULT 'PENDIENTE_INICIO',
+                current_phase INTEGER DEFAULT 0,
+                created_by TEXT NOT NULL,
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL,
+                closed_at ${intBig} DEFAULT NULL,
+                closed_by TEXT DEFAULT NULL,
+                close_reason TEXT DEFAULT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_phase_submissions (
+                id ${pkAuto},
+                process_id INTEGER NOT NULL,
+                applicant_id TEXT NOT NULL,
+                phase INTEGER NOT NULL,
+                answers_json TEXT NOT NULL,
+                submitted_at ${intBig} NOT NULL,
+                appointment_channel_id TEXT DEFAULT NULL,
+                appointment_message_id TEXT DEFAULT NULL,
+                appointment_id INTEGER DEFAULT NULL,
+                status TEXT DEFAULT 'PENDIENTE_ASIGNACION'
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_appointments (
+                id ${pkAuto},
+                submission_id INTEGER NOT NULL,
+                process_id INTEGER NOT NULL,
+                applicant_id TEXT NOT NULL,
+                phase INTEGER NOT NULL,
+                appointment_date TEXT NOT NULL,
+                appointment_time TEXT NOT NULL,
+                instructor_id TEXT NOT NULL,
+                instructor_name TEXT NOT NULL,
+                location TEXT NOT NULL,
+                observations TEXT DEFAULT NULL,
+                status TEXT DEFAULT 'CITA_ASIGNADA',
+                assigned_by TEXT NOT NULL,
+                assigned_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS recruitment_appointment_logs (
+                id ${pkAuto},
+                appointment_id INTEGER NOT NULL,
+                submission_id INTEGER NOT NULL,
+                action TEXT NOT NULL,
+                performed_by TEXT NOT NULL,
+                old_date TEXT DEFAULT NULL,
+                new_date TEXT DEFAULT NULL,
+                old_time TEXT DEFAULT NULL,
+                new_time TEXT DEFAULT NULL,
+                reason TEXT DEFAULT NULL,
+                observations TEXT DEFAULT NULL,
+                created_at ${intBig} NOT NULL
+            );
+        `);
+
         console.log("[DATABASE] Esquemas y tablas sincronizadas correctamente.");
     }
 

@@ -1,0 +1,272 @@
+// modules/recruitment/commands/reclutamiento.js
+"use strict";
+
+const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
+const recruitmentService = require("../services/recruitmentService");
+const embeds = require("../embeds");
+
+module.exports = {
+    data: new SlashCommandBuilder()
+        .setName("reclutamiento")
+        .setDescription("Gestión integral de procesos de reclutamiento institucional")
+        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
+        // 1. INICIAR PROCESO
+        .addSubcommand(sub =>
+            sub
+                .setName("iniciar")
+                .setDescription("Inicia el proceso de selección y la Fase 1 en un ticket")
+                .addUserOption(opt =>
+                    opt.setName("aspirante")
+                        .setDescription("Aspirante que iniciará el proceso de reclutamiento")
+                        .setRequired(true)
+                )
+                .addChannelOption(opt =>
+                    opt.setName("canal")
+                        .setDescription("Canal del ticket de reclutamiento (por defecto el canal actual)")
+                        .addChannelTypes(ChannelType.GuildText)
+                        .setRequired(false)
+                )
+        )
+        // 2. HABILITAR SIGUIENTE FASE
+        .addSubcommand(sub =>
+            sub
+                .setName("fase")
+                .setDescription("Habilita la siguiente fase de evaluación para el aspirante")
+                .addIntegerOption(opt =>
+                    opt.setName("fase")
+                        .setDescription("Número de fase a habilitar")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Fase 2: Aptitud y Táctica", value: 2 },
+                            { name: "Fase 3: Ética y Juramento", value: 3 }
+                        )
+                )
+                .addUserOption(opt =>
+                    opt.setName("aspirante")
+                        .setDescription("Aspirante a quien se le autoriza la fase (opcional si estás en su ticket)")
+                        .setRequired(false)
+                )
+        )
+        // 3. CONSULTAR ESTADO
+        .addSubcommand(sub =>
+            sub
+                .setName("estado")
+                .setDescription("Consulta el expediente y estado general de un aspirante")
+                .addUserOption(opt =>
+                    opt.setName("aspirante")
+                        .setDescription("Aspirante a consultar (por defecto tú mismo o el del ticket)")
+                        .setRequired(false)
+                )
+        )
+        // 4. CANCELAR PROCESO
+        .addSubcommand(sub =>
+            sub
+                .setName("cancelar")
+                .setDescription("Cancela el proceso de reclutamiento activo con un motivo")
+                .addStringOption(opt =>
+                    opt.setName("motivo")
+                        .setDescription("Causa o justificación de la cancelación")
+                        .setRequired(true)
+                        .setMaxLength(300)
+                )
+                .addUserOption(opt =>
+                    opt.setName("aspirante")
+                        .setDescription("Aspirante cuyo proceso será cancelado (opcional si estás en su ticket)")
+                        .setRequired(false)
+                )
+        )
+        // 5. FINALIZAR PROCESO
+        .addSubcommand(sub =>
+            sub
+                .setName("finalizar")
+                .setDescription("Emite el dictamen final del proceso (Aprobado o Rechazado)")
+                .addStringOption(opt =>
+                    opt.setName("dictamen")
+                        .setDescription("Resolución oficial")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Aprobar Aspirante (Ingreso a la facción)", value: "APROBADO" },
+                            { name: "Rechazar Postulación", value: "RECHAZADO" }
+                        )
+                )
+                .addStringOption(opt =>
+                    opt.setName("motivo")
+                        .setDescription("Observaciones, asignación de rango o motivo del rechazo")
+                        .setRequired(true)
+                        .setMaxLength(300)
+                )
+                .addUserOption(opt =>
+                    opt.setName("aspirante")
+                        .setDescription("Aspirante evaluado (opcional si estás en su ticket)")
+                        .setRequired(false)
+                )
+        ),
+
+    async execute(bot, interaction) {
+        const subcmd = interaction.options.getSubcommand();
+        const db = bot.db;
+
+        try {
+            // ========================================================
+            // 1. SUBCOMANDO: INICIAR
+            // ========================================================
+            if (subcmd === "iniciar") {
+                await interaction.deferReply({ ephemeral: true });
+
+                const applicant = interaction.options.getUser("aspirante");
+                const targetChannel = interaction.options.getChannel("canal") || interaction.channel;
+
+                if (!targetChannel.isTextBased()) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> El canal seleccionado no es un canal de texto válido."
+                    });
+                }
+
+                const process = await recruitmentService.startRecruitment(
+                    bot,
+                    targetChannel,
+                    applicant,
+                    interaction.member
+                );
+
+                return await interaction.editReply({
+                    content: `<:check:1563959567191244892> Proceso de reclutamiento **#${process.id}** iniciado con éxito para <@${applicant.id}> en <#${targetChannel.id}>.`
+                });
+            }
+
+            // ========================================================
+            // 2. SUBCOMANDO: FASE
+            // ========================================================
+            if (subcmd === "fase") {
+                await interaction.deferReply({ ephemeral: true });
+
+                const targetPhase = interaction.options.getInteger("fase");
+                const applicantOpt = interaction.options.getUser("aspirante");
+
+                let process = null;
+                if (applicantOpt) {
+                    process = await recruitmentService.getActiveProcessByApplicant(db, applicantOpt.id);
+                } else {
+                    process = await recruitmentService.getProcessByTicketChannel(db, interaction.channelId);
+                }
+
+                if (!process) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> No se encontró ningún proceso de reclutamiento activo para este aspirante o canal."
+                    });
+                }
+
+                await recruitmentService.enableNextPhase(bot, process.id, targetPhase, interaction.member);
+
+                return await interaction.editReply({
+                    content: `<:check:1563959567191244892> Se ha autorizado y habilitado la **Fase ${targetPhase}** para el expediente **#${process.id}** (<@${process.applicant_id}>).`
+                });
+            }
+
+            // ========================================================
+            // 3. SUBCOMANDO: ESTADO
+            // ========================================================
+            if (subcmd === "estado") {
+                await interaction.deferReply({ ephemeral: false });
+
+                const applicantOpt = interaction.options.getUser("aspirante");
+                let applicantId = applicantOpt?.id;
+
+                let process = null;
+                if (applicantId) {
+                    process = await recruitmentService.getActiveProcessByApplicant(db, applicantId) ||
+                        await db.get("SELECT * FROM recruitment_processes WHERE applicant_id = ? ORDER BY id DESC LIMIT 1", [applicantId]);
+                } else {
+                    process = await recruitmentService.getProcessByTicketChannel(db, interaction.channelId) ||
+                        await recruitmentService.getActiveProcessByApplicant(db, interaction.user.id);
+                }
+
+                if (!process) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> No se encontraron registros de reclutamiento para el usuario indicado."
+                    });
+                }
+
+                const submissions = await db.all(
+                    "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? ORDER BY phase ASC",
+                    [process.id]
+                );
+
+                const appointments = await db.all(
+                    "SELECT * FROM recruitment_appointments WHERE process_id = ? ORDER BY id ASC",
+                    [process.id]
+                );
+
+                const statusEmbed = embeds.applicantStatusEmbed(process, submissions, appointments);
+                return await interaction.editReply({ embeds: [statusEmbed] });
+            }
+
+            // ========================================================
+            // 4. SUBCOMANDO: CANCELAR
+            // ========================================================
+            if (subcmd === "cancelar") {
+                await interaction.deferReply({ ephemeral: true });
+
+                const reason = interaction.options.getString("motivo");
+                const applicantOpt = interaction.options.getUser("aspirante");
+
+                let process = null;
+                if (applicantOpt) {
+                    process = await recruitmentService.getActiveProcessByApplicant(db, applicantOpt.id);
+                } else {
+                    process = await recruitmentService.getProcessByTicketChannel(db, interaction.channelId);
+                }
+
+                if (!process) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> No se encontró ningún proceso de reclutamiento activo para cancelar."
+                    });
+                }
+
+                await recruitmentService.cancelRecruitment(bot, process.id, reason, interaction.member);
+
+                return await interaction.editReply({
+                    content: `✖️ Proceso de reclutamiento **#${process.id}** de <@${process.applicant_id}> cancelado correctamente.`
+                });
+            }
+
+            // ========================================================
+            // 5. SUBCOMANDO: FINALIZAR
+            // ========================================================
+            if (subcmd === "finalizar") {
+                await interaction.deferReply({ ephemeral: true });
+
+                const decision = interaction.options.getString("dictamen");
+                const reason = interaction.options.getString("motivo");
+                const applicantOpt = interaction.options.getUser("aspirante");
+
+                let process = null;
+                if (applicantOpt) {
+                    process = await recruitmentService.getActiveProcessByApplicant(db, applicantOpt.id);
+                } else {
+                    process = await recruitmentService.getProcessByTicketChannel(db, interaction.channelId);
+                }
+
+                if (!process) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> No se encontró ningún proceso de reclutamiento activo para dictaminar."
+                    });
+                }
+
+                await recruitmentService.finalizeRecruitment(bot, process.id, decision, reason, interaction.member);
+
+                return await interaction.editReply({
+                    content: `<:check:1563959567191244892> Dictamen **${decision}** registrado formalmente para el expediente **#${process.id}** (<@${process.applicant_id}>).`
+                });
+            }
+        } catch (err) {
+            console.error("[recruitment command error]:", err);
+            const msg = `<:forbidden:1568246186702274733> ${err.message || "Error procesando el comando de reclutamiento."}`;
+            if (interaction.deferred) {
+                await interaction.editReply({ content: msg }).catch(() => null);
+            } else {
+                await interaction.reply({ content: msg, ephemeral: true }).catch(() => null);
+            }
+        }
+    }
+};

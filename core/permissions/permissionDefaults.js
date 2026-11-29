@@ -339,6 +339,90 @@ const DEFAULT_PERMISSIONS = {
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
+    },
+
+    // ========================================================
+    // MÓDULO: RECRUITMENT (Administrativo / Operativo / Consulta)
+    // ========================================================
+    "reclutamiento": {
+        module: "recruitment",
+        name: "Comando General de Reclutamiento",
+        description: "Acceso al comando /reclutamiento y subcomandos de selección institucional",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "reclutamiento_iniciar": {
+        module: "recruitment",
+        name: "Iniciar Proceso de Reclutamiento",
+        description: "Comando /reclutamiento iniciar para aperturar la fase 1 de un aspirante",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "reclutamiento_fase": {
+        module: "recruitment",
+        name: "Habilitar Fases de Selección",
+        description: "Comando /reclutamiento fase para autorizar el avance a Fase 2 o 3",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "reclutamiento_estado": {
+        module: "recruitment",
+        name: "Consultar Estado de Reclutamiento",
+        description: "Comando /reclutamiento estado para revisar el progreso de un aspirante",
+        category: CATEGORIES.CONSULTA,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
+    "reclutamiento_cancelar": {
+        module: "recruitment",
+        name: "Cancelar Proceso de Reclutamiento",
+        description: "Comando /reclutamiento cancelar para anular el proceso con motivo",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "reclutamiento_finalizar": {
+        module: "recruitment",
+        name: "Finalizar Proceso de Reclutamiento",
+        description: "Comando /reclutamiento finalizar para emitir dictamen (aprobado/rechazado)",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "cita_consultar": {
+        module: "recruitment",
+        name: "Consultar Citas de Reclutamiento",
+        description: "Comando /cita consultar para revisar citas agendadas de aspirantes",
+        category: CATEGORIES.CONSULTA,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
+    "recruitment_appointment_manage": {
+        module: "recruitment",
+        name: "Gestión de Citas (Instructores)",
+        description: "Asignar, aplazar y cancelar citas desde el canal gestion-de-citas",
+        category: CATEGORIES.PERSONALIZADO, // Configurable a roles de instructores desde Discord
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
     }
 };
 

@@ -22,11 +22,26 @@ function resolveFeatureKey(interaction) {
         if (customId.startsWith("CONV_")) return "tactical_rsvp";
         if (customId.startsWith("TICK_")) return "ticket_manage";
         if (customId.startsWith("SEND_")) return "sendcenter";
+        if (customId.startsWith("RECRUIT_APPT_")) return "recruitment_appointment_manage";
         return null;
     }
 
     const name = interaction.commandName;
     const sub = interaction.options.getSubcommand(false);
+
+    if (name === "reclutamiento") {
+        if (sub === "iniciar") return "reclutamiento_iniciar";
+        if (sub === "fase") return "reclutamiento_fase";
+        if (sub === "estado") return "reclutamiento_estado";
+        if (sub === "cancelar") return "reclutamiento_cancelar";
+        if (sub === "finalizar") return "reclutamiento_finalizar";
+        return "reclutamiento";
+    }
+
+    if (name === "cita") {
+        if (sub === "consultar") return "cita_consultar";
+        return "cita_consultar";
+    }
 
     if (name === "personal") {
         if (sub === "baja") return "personal_baja";
