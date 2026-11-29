@@ -86,7 +86,7 @@ module.exports = {
   },
 
   async handleGeneralMenu(bot, interaction) {
-    const guard = generalGuard(interaction);
+    const guard = await generalGuard(interaction);
     if (!guard.ok) return safeReply(interaction, guard.payload);
 
     const db = bot.db;
@@ -159,7 +159,7 @@ module.exports = {
   },
 
   async executeResetAll(bot, interaction) {
-    const guard = generalGuard(interaction);
+    const guard = await generalGuard(interaction);
     if (!guard.ok) return safeReply(interaction, guard.payload);
 
     await bot.db.run("DELETE FROM hours_active");
@@ -186,7 +186,7 @@ module.exports = {
   },
 
   async handleTargetSelect(bot, interaction) {
-    const guard = generalGuard(interaction);
+    const guard = await generalGuard(interaction);
     if (!guard.ok) return safeReply(interaction, guard.payload);
 
     const db = bot.db;
@@ -353,7 +353,7 @@ module.exports = {
   },
 
   async handleModal(bot, interaction) {
-    const guard = generalGuard(interaction);
+    const guard = await generalGuard(interaction);
     if (!guard.ok) return safeReply(interaction, guard.payload);
 
     const db = bot.db;

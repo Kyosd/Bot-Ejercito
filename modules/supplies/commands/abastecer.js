@@ -4,6 +4,7 @@ const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
 const { getWeekStart } = require("../../../core/week");
 const { rankCodeFor, resolveMemberRank } = require("../../../core/identity");
+const { permissionManager } = require("../../../core/permissions");
 const suppliesService = require("../service");
 
 const TIPOS = ["Munición", "Combustible", "Médico", "Equipo", "Carga mixta"];
@@ -43,11 +44,16 @@ module.exports = {
     async execute(bot, interaction) {
         const actor = interaction.options.getUser("soldado") || interaction.user;
         const isSelf = actor.id === interaction.user.id;
-        if (!isSelf && !coreConfig.isGeneral(interaction.member)) {
-            return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Solo el Alto Mando puede registrar abastecimientos de otro soldado.",
-                ephemeral: true
-            });
+
+        // Si se registra para otro soldado, verificar permiso específico configurable
+        if (!isSelf) {
+            const authOther = await permissionManager.canExecute(interaction.member, "abastecer_otro");
+            if (!authOther.ok) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> No tienes autorización para registrar abastecimientos en nombre de otro efectivo.\n*Detalle:* ${authOther.reason}`,
+                    ephemeral: true
+                });
+            }
         }
 
         // CANDADO INSTITUCIONAL (Baja, Veto o Bloqueo)

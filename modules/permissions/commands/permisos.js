@@ -1,0 +1,363 @@
+// modules/permissions/commands/permisos.js
+"use strict";
+
+const { SlashCommandBuilder, PermissionFlagsBits } = require("discord.js");
+const { permissionManager, CATEGORIES } = require("../../../core/permissions");
+const ui = require("../ui");
+
+module.exports = {
+    data: new SlashCommandBuilder()
+        .setName("permisos")
+        .setDescription("Sistema centralizado de permisos y autorizaciones de Bot-Ejército")
+        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .addSubcommand(sub =>
+            sub.setName("listar")
+                .setDescription("Despliega el panel interactivo y listado de permisos del bot")
+                .addStringOption(opt =>
+                    opt.setName("modulo")
+                        .setDescription("Filtrar por módulo específico")
+                        .setRequired(false)
+                )
+                .addStringOption(opt =>
+                    opt.setName("categoria")
+                        .setDescription("Filtrar por categoría")
+                        .setRequired(false)
+                        .addChoices(
+                            { name: "Administrativo", value: CATEGORIES.ADMINISTRATIVO },
+                            { name: "Operativo", value: CATEGORIES.OPERATIVO },
+                            { name: "Consulta", value: CATEGORIES.CONSULTA },
+                            { name: "Personalizado", value: CATEGORIES.PERSONALIZADO }
+                        )
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("ver")
+                .setDescription("Consulta los detalles de configuración de una funcionalidad")
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad (ej: arresto, abastecer, personal_baja)")
+                        .setRequired(true)
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("probar")
+                .setDescription("Diagnostica si un usuario puede usar una función y explica el motivo")
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la función a evaluar")
+                        .setRequired(true)
+                )
+                .addUserOption(opt =>
+                    opt.setName("usuario")
+                        .setDescription("Usuario a evaluar (por defecto tú)")
+                        .setRequired(false)
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("rol")
+                .setDescription("Agrega o quita un rol autorizado a una funcionalidad")
+                .addStringOption(opt =>
+                    opt.setName("accion")
+                        .setDescription("Acción a realizar")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Agregar", value: "agregar" },
+                            { name: "Quitar", value: "quitar" }
+                        )
+                )
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad")
+                        .setRequired(true)
+                )
+                .addRoleOption(opt =>
+                    opt.setName("rol")
+                        .setDescription("Rol de Discord")
+                        .setRequired(true)
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("usuario")
+                .setDescription("Autoriza o desautoriza individualmente a un usuario para una función")
+                .addStringOption(opt =>
+                    opt.setName("accion")
+                        .setDescription("Acción a realizar")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Agregar", value: "agregar" },
+                            { name: "Quitar", value: "quitar" }
+                        )
+                )
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad")
+                        .setRequired(true)
+                )
+                .addUserOption(opt =>
+                    opt.setName("usuario")
+                        .setDescription("Usuario de Discord")
+                        .setRequired(true)
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("categoria")
+                .setDescription("Modifica la clasificación de una funcionalidad")
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad")
+                        .setRequired(true)
+                )
+                .addStringOption(opt =>
+                    opt.setName("categoria")
+                        .setDescription("Nueva categoría")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Administrativo", value: CATEGORIES.ADMINISTRATIVO },
+                            { name: "Operativo", value: CATEGORIES.OPERATIVO },
+                            { name: "Consulta", value: CATEGORIES.CONSULTA },
+                            { name: "Personalizado", value: CATEGORIES.PERSONALIZADO }
+                        )
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("configurar")
+                .setDescription("Configura de forma completa una funcionalidad")
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad")
+                        .setRequired(true)
+                )
+                .addStringOption(opt =>
+                    opt.setName("categoria")
+                        .setDescription("Categoría")
+                        .setRequired(false)
+                        .addChoices(
+                            { name: "Administrativo", value: CATEGORIES.ADMINISTRATIVO },
+                            { name: "Operativo", value: CATEGORIES.OPERATIVO },
+                            { name: "Consulta", value: CATEGORIES.CONSULTA },
+                            { name: "Personalizado", value: CATEGORIES.PERSONALIZADO }
+                        )
+                )
+                .addBooleanOption(opt =>
+                    opt.setName("requiere_institucional")
+                        .setDescription("¿Exigir rol @EjercitoNacional?")
+                        .setRequired(false)
+                )
+                .addBooleanOption(opt =>
+                    opt.setName("habilitado")
+                        .setDescription("¿Estado habilitado o deshabilitado?")
+                        .setRequired(false)
+                )
+        )
+        .addSubcommand(sub =>
+            sub.setName("restablecer")
+                .setDescription("Restaura la configuración por defecto de una funcionalidad")
+                .addStringOption(opt =>
+                    opt.setName("funcionalidad")
+                        .setDescription("Clave de la funcionalidad a restablecer")
+                        .setRequired(true)
+                )
+        ),
+
+    async execute(bot, interaction) {
+        // Doble validación de seguridad: solo administradores autorizados pueden usar /permisos
+        const auth = await permissionManager.canExecute(interaction.member, "permisos");
+        if (!auth.ok) {
+            return interaction.reply({
+                content: `<:forbidden:1568246186702274733> **Acceso Denegado:** No tienes autorización para administrar los permisos del sistema.\n*Detalle:* ${auth.reason}`,
+                ephemeral: true
+            });
+        }
+
+        const sub = interaction.options.getSubcommand();
+
+        // ----------------------------------------------------
+        // /permisos listar
+        // ----------------------------------------------------
+        if (sub === "listar") {
+            await interaction.deferReply({ ephemeral: true });
+            const moduleFilter = interaction.options.getString("modulo");
+            const catFilter = interaction.options.getString("categoria");
+            const filters = {
+                module: moduleFilter || "ALL",
+                category: catFilter || "ALL"
+            };
+
+            const view = ui.buildOverview(permissionManager, filters);
+            return interaction.editReply(view);
+        }
+
+        // ----------------------------------------------------
+        // /permisos ver
+        // ----------------------------------------------------
+        if (sub === "ver") {
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const feature = permissionManager.getFeature(key);
+
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> No existe ninguna funcionalidad registrada con la clave \`${key}\`.`,
+                    ephemeral: true
+                });
+            }
+
+            const embed = ui.buildFeatureDetail(feature);
+            return interaction.reply({ embeds: [embed], ephemeral: true });
+        }
+
+        // ----------------------------------------------------
+        // /permisos probar
+        // ----------------------------------------------------
+        if (sub === "probar") {
+            await interaction.deferReply({ ephemeral: true });
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const targetUser = interaction.options.getUser("usuario") || interaction.user;
+            const targetMember = interaction.guild?.members.cache.get(targetUser.id)
+                || await interaction.guild?.members.fetch(targetUser.id).catch(() => null);
+
+            const explanation = await permissionManager.explainPermission(targetMember || targetUser, key);
+            const embed = ui.buildTestResult(explanation, targetUser);
+            return interaction.editReply({ embeds: [embed] });
+        }
+
+        // ----------------------------------------------------
+        // /permisos rol
+        // ----------------------------------------------------
+        if (sub === "rol") {
+            const accion = interaction.options.getString("accion");
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const role = interaction.options.getRole("rol");
+
+            const feature = permissionManager.getFeature(key);
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Funcionalidad \`${key}\` no encontrada.`,
+                    ephemeral: true
+                });
+            }
+
+            if (accion === "agregar") {
+                await permissionManager.addRole(key, role.id, interaction.user);
+                return interaction.reply({
+                    content: `<a:check:1563959567191244892> **Rol agregado:** ${role} ha sido autorizado para utilizar \`${feature.name}\` (\`${key}\`).`,
+                    ephemeral: true
+                });
+            } else {
+                await permissionManager.removeRole(key, role.id, interaction.user);
+                return interaction.reply({
+                    content: `<a:check:1563959567191244892> **Rol retirado:** ${role} ya no está autorizado para \`${feature.name}\` (\`${key}\`).`,
+                    ephemeral: true
+                });
+            }
+        }
+
+        // ----------------------------------------------------
+        // /permisos usuario
+        // ----------------------------------------------------
+        if (sub === "usuario") {
+            const accion = interaction.options.getString("accion");
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const target = interaction.options.getUser("usuario");
+
+            // Protección de auto-asignación por usuarios no administradores maestros
+            if (target.id === interaction.user.id && !permissionManager.isMasterAdmin(interaction.member)) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Por seguridad, no puedes asignarte permisos directamente a ti mismo.`,
+                    ephemeral: true
+                });
+            }
+
+            const feature = permissionManager.getFeature(key);
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Funcionalidad \`${key}\` no encontrada.`,
+                    ephemeral: true
+                });
+            }
+
+            if (accion === "agregar") {
+                await permissionManager.addUser(key, target.id, interaction.user);
+                return interaction.reply({
+                    content: `<a:check:1563959567191244892> **Usuario autorizado:** <@${target.id}> ha sido autorizado directamente para \`${feature.name}\` (\`${key}\`).`,
+                    ephemeral: true
+                });
+            } else {
+                await permissionManager.removeUser(key, target.id, interaction.user);
+                return interaction.reply({
+                    content: `<a:check:1563959567191244892> **Autorización retirada:** <@${target.id}> ya no tiene permiso individual para \`${feature.name}\` (\`${key}\`).`,
+                    ephemeral: true
+                });
+            }
+        }
+
+        // ----------------------------------------------------
+        // /permisos categoria
+        // ----------------------------------------------------
+        if (sub === "categoria") {
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const newCat = interaction.options.getString("categoria");
+
+            const feature = permissionManager.getFeature(key);
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Funcionalidad \`${key}\` no encontrada.`,
+                    ephemeral: true
+                });
+            }
+
+            await permissionManager.setCategory(key, newCat, interaction.user);
+            return interaction.reply({
+                content: `<a:check:1563959567191244892> **Categoría actualizada:** \`${feature.name}\` clasificada ahora como **${newCat}**.`,
+                ephemeral: true
+            });
+        }
+
+        // ----------------------------------------------------
+        // /permisos configurar
+        // ----------------------------------------------------
+        if (sub === "configurar") {
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const feature = permissionManager.getFeature(key);
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Funcionalidad \`${key}\` no encontrada.`,
+                    ephemeral: true
+                });
+            }
+
+            const cat = interaction.options.getString("categoria");
+            const reqInst = interaction.options.getBoolean("requiere_institucional");
+            const enabled = interaction.options.getBoolean("habilitado");
+
+            if (cat) await permissionManager.setCategory(key, cat, interaction.user);
+            if (reqInst !== null) await permissionManager.setRequireInstitutional(key, reqInst, interaction.user);
+            if (enabled !== null) await permissionManager.setEnabled(key, enabled, interaction.user);
+
+            const updated = permissionManager.getFeature(key);
+            return interaction.reply({
+                content: `<a:check:1563959567191244892> **Configuración actualizada para \`${updated.name}\`:**\n• Categoría: **${updated.category}**\n• Requiere @EjercitoNacional: **${updated.require_institutional_role ? "SÍ" : "NO"}**\n• Estado: **${updated.enabled ? "HABILITADO" : "DESHABILITADO"}**`,
+                ephemeral: true
+            });
+        }
+
+        // ----------------------------------------------------
+        // /permisos restablecer
+        // ----------------------------------------------------
+        if (sub === "restablecer") {
+            const key = interaction.options.getString("funcionalidad").trim().toLowerCase();
+            const feature = permissionManager.getFeature(key);
+            if (!feature) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Funcionalidad \`${key}\` no encontrada.`,
+                    ephemeral: true
+                });
+            }
+
+            await permissionManager.resetFeature(key, interaction.user);
+            return interaction.reply({
+                content: `♻️ **Configuración restablecida:** \`${feature.name}\` (\`${key}\`) ha vuelto a sus valores predeterminados seguros.`,
+                ephemeral: true
+            });
+        }
+    }
+};

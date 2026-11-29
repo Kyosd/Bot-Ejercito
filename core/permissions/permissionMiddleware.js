@@ -1,0 +1,129 @@
+// core/permissions/permissionMiddleware.js
+"use strict";
+
+const { EmbedBuilder } = require("discord.js");
+const permissionManager = require("./permissionManager");
+const coreConfig = require("../config");
+
+/**
+ * Resuelve la clave de funcionalidad correspondiente a una interacción de comando o componente.
+ */
+function resolveFeatureKey(interaction) {
+    if (!interaction.isChatInputCommand()) {
+        const customId = interaction.customId || "";
+        if (customId.startsWith("PERS_")) return "personal";
+        if (customId.startsWith("san_") || customId.startsWith("confirm_") || customId.startsWith("do_")) return "sanctions_manage";
+        if (customId.startsWith("HOURS_GENERAL_")) return "hours_admin";
+        if (customId.startsWith("HOURS_")) return "horas";
+        if (customId.startsWith("ABSENCE_")) return "ausencias_reportar";
+        if (customId.startsWith("VERIFY_APPROVE") || customId.startsWith("VERIFY_DENY")) return "verify_decision";
+        if (customId.startsWith("VERIFY_")) return "verify_request";
+        if (customId.startsWith("TACTICAL_DEPLOY")) return "tactical_deploy";
+        if (customId.startsWith("CONV_")) return "tactical_rsvp";
+        if (customId.startsWith("TICK_")) return "ticket_manage";
+        if (customId.startsWith("SEND_")) return "sendcenter";
+        return null;
+    }
+
+    const name = interaction.commandName;
+    const sub = interaction.options.getSubcommand(false);
+
+    if (name === "personal") {
+        if (sub === "baja") return "personal_baja";
+        if (sub === "veto" || sub === "quitar-veto") return "personal_veto";
+        if (sub === "consultar" || sub === "historial" || sub === "listar") return "personal_consultar";
+        return "personal_gestionar";
+    }
+
+    if (name === "ticket") {
+        if (["add", "remove", "claim"].includes(sub)) return "ticket_manage";
+        if (["close", "transcript"].includes(sub)) return "ticket_user";
+        return "ticket_manage";
+    }
+
+    if (name === "horas") {
+        return "horas_consultar";
+    }
+
+    return name;
+}
+
+/**
+ * Genera el embed institucional de denegación de acceso.
+ */
+function buildDeniedEmbed(decision) {
+    const embed = new EmbedBuilder()
+        .setColor(coreConfig.colors.danger || "#8b1e1e")
+        .setTitle("<:forbidden:1568246186702274733> ACCESO INSTITUCIONAL DENEGADO")
+        .setDescription(
+            `No estás autorizado para ejecutar esta acción.\n\n` +
+            `• **Función:** \`${decision.featureName || decision.featureKey}\`\n` +
+            `• **Clasificación:** \`${decision.category}\`\n` +
+            `• **Motivo:** ${decision.reason}`
+        )
+        .setFooter({ text: "Sistema Centralizado de Permisos • Ejército Nacional" })
+        .setTimestamp();
+
+    coreConfig.applyInstitutionThumbnail(embed);
+    return embed;
+}
+
+module.exports = {
+    resolveFeatureKey,
+    buildDeniedEmbed,
+
+    /**
+     * Middleware ejecutor para Slash Commands.
+     */
+    async executeCommand(bot, interaction, command) {
+        const featureKey = resolveFeatureKey(interaction);
+        const context = {};
+
+        // Identificar si la consulta es sobre sí mismo (para expedientes o consultas)
+        if (featureKey === "expediente" || featureKey === "horas_consultar") {
+            const targetUser = interaction.options.getUser("soldado");
+            context.isSelf = !targetUser || targetUser.id === interaction.user.id;
+        }
+
+        const decision = await permissionManager.checkPermission(
+            interaction.member || interaction.user,
+            featureKey,
+            context
+        );
+
+        if (!decision.allowed) {
+            const embed = buildDeniedEmbed(decision);
+            if (interaction.deferred) {
+                return interaction.editReply({ embeds: [embed] });
+            }
+            return interaction.reply({ embeds: [embed], ephemeral: true });
+        }
+
+        // Permiso concedido -> Ejecutar el comando
+        return command.execute(bot, interaction);
+    },
+
+    /**
+     * Guardia de seguridad directa para botones, menús y modales.
+     * Retorna true si está autorizado, o false y envía respuesta efímera si está denegado.
+     */
+    async guardInteraction(interaction, featureKey, context = {}) {
+        const decision = await permissionManager.checkPermission(
+            interaction.member || interaction.user,
+            featureKey,
+            context
+        );
+
+        if (!decision.allowed) {
+            const embed = buildDeniedEmbed(decision);
+            if (interaction.replied || interaction.deferred) {
+                await interaction.followUp({ embeds: [embed], ephemeral: true }).catch(() => null);
+            } else {
+                await interaction.reply({ embeds: [embed], ephemeral: true }).catch(() => null);
+            }
+            return false;
+        }
+
+        return true;
+    }
+};

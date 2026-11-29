@@ -1,5 +1,7 @@
 "use strict";
 
+const { permissionMiddleware } = require("../core/permissions");
+
 module.exports = {
     name: "interactionCreate",
 
@@ -11,7 +13,8 @@ module.exports = {
         if (!command) return;
 
         try {
-            await command.execute(bot, interaction);
+            // Validación y ejecución centralizada a través del middleware de permisos
+            await permissionMiddleware.executeCommand(bot, interaction, command);
         } catch (err) {
             console.error("[GLOBAL interactionCreate] Error ejecutando comando:", err);
 

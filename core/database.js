@@ -546,6 +546,38 @@ class Database {
             );
         `);
 
+                // 11. SISTEMA CENTRALIZADO DE PERMISOS Y AUDITORÍA
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS permissions_config (
+                id ${pkAuto},
+                feature_key TEXT UNIQUE NOT NULL,
+                module_name TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                category TEXT NOT NULL,
+                allowed_roles TEXT DEFAULT '[]',
+                allowed_users TEXT DEFAULT '[]',
+                require_institutional_role INTEGER DEFAULT 0,
+                enabled INTEGER DEFAULT 1,
+                updated_by TEXT DEFAULT NULL,
+                updated_at ${intBig} NOT NULL
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS permissions_audit_logs (
+                id ${pkAuto},
+                feature_key TEXT NOT NULL,
+                module_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                actor_tag TEXT NOT NULL,
+                old_config TEXT NOT NULL,
+                new_config TEXT NOT NULL,
+                created_at ${intBig} NOT NULL
+            );
+        `);
+
         console.log("[DATABASE] Esquemas y tablas sincronizadas correctamente.");
     }
 

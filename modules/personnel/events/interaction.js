@@ -26,9 +26,11 @@ module.exports = {
         if (!id.startsWith("PERS_")) return;
 
         // Validación estricta de permisos en TODAS las interacciones del módulo
-        if (!coreConfig.isGeneral(interaction.member ?? interaction.user)) {
+        const { permissionManager } = require("../../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "personal");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "⛔ No tienes autorización de Alto Mando para operar el sistema de personal.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para operar el sistema de personal.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

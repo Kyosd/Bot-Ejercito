@@ -30,9 +30,11 @@ module.exports = {
             return;
         }
 
-        if (!coreConfig.isGeneral(interaction.member ?? interaction.user)) {
+        const { permissionManager } = require("../../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "sanctions_manage");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "⛔ No tienes autorización de Mando para interactuar con expedientes disciplinarios.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para interactuar con expedientes disciplinarios.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

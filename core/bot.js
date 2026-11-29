@@ -3,6 +3,7 @@ const { Client, GatewayIntentBits, Partials, Collection } = require("discord.js"
 const Database  = require("./database");
 const Loader    = require("./loader");
 const config    = require("./config");
+const { permissionManager } = require("./permissions");
 
 class Bot {
     constructor() {
@@ -27,10 +28,12 @@ class Bot {
 
         this.client.commands = new Collection();
         this.guildId = config.guildId;
+        this.permissions = permissionManager;
     }
 
     async start() {
         await this.db.init();
+        await this.permissions.init(this);
 
         Loader.registerEvents(this);
         Loader.registerModules(this);

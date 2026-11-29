@@ -227,9 +227,11 @@ module.exports = {
     // MODAL PARA RECHAZAR SOLICITUD
     // ============================================================
     async openDenyModal(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Solo el Alto Mando puede resolver verificaciones.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }
@@ -269,9 +271,11 @@ module.exports = {
     // SUBMIT DEL RECHAZO
     // ============================================================
     async submitDeny(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Solo el Alto Mando puede resolver verificaciones.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }
@@ -363,9 +367,11 @@ module.exports = {
     // APROBAR SOLICITUD
     // ============================================================
     async handleDecision(bot, interaction, approved) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Solo el Alto Mando puede resolver verificaciones.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

@@ -39,7 +39,7 @@ function isValidHttpUrl(string) {
 // INICIAR PANEL
 // ============================================================
 async function start(bot, interaction, channelId) {
-    if (!canSend(interaction.member)) {
+    if (!(await canSend(interaction.member))) {
         return interaction.reply({
             content: "<:forbidden:1568246186702274733> No tienes autorización para emitir comunicados oficiales.",
             ephemeral: true
@@ -79,7 +79,7 @@ async function handleButton(bot, interaction) {
     const id = interaction.customId;
     if (!id) return;
 
-    if (!canSend(interaction.member)) {
+    if (!(await canSend(interaction.member))) {
         return interaction.reply({
             content: "<:forbidden:1568246186702274733> No tienes autorización para usar este control.",
             ephemeral: true
