@@ -438,6 +438,16 @@ const DEFAULT_PERMISSIONS = {
     // ========================================================
     // MÓDULO: PROMOTIONS (Ascensos Post-Ceremonia)
     // ========================================================
+    "ascensos": {
+        module: "promotions",
+        name: "Gestión de Ascensos Institucionales",
+        description: "Comando /ascensos para administrar paneles, recepción y acreditación de ascensos",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
     "ascensos_panel": {
         module: "promotions",
         name: "Publicar Panel de Solicitud de Ascensos",

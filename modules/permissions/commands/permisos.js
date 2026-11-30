@@ -9,7 +9,7 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("permisos")
         .setDescription("Sistema centralizado de permisos y autorizaciones de Bot-Ejército")
-        .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         .addSubcommand(sub =>
             sub.setName("listar")
                 .setDescription("Despliega el panel interactivo y listado de permisos del bot")

@@ -13,6 +13,44 @@ function normalizeText(text) {
         .trim();
 }
 
+// Mapeo jerárquico de herencia de permisos (Funcionalidad hija -> Funcionalidad padre)
+const FEATURE_PARENT_MAP = {
+    // Reclutamiento y Citas
+    "reclutamiento_iniciar": "reclutamiento",
+    "reclutamiento_fase": "reclutamiento",
+    "reclutamiento_estado": "reclutamiento",
+    "reclutamiento_cancelar": "reclutamiento",
+    "reclutamiento_finalizar": "reclutamiento",
+    "recruitment_appointment_manage": "reclutamiento",
+    "cita_consultar": "reclutamiento",
+
+    // Sanciones
+    "sancionar_roles": "sancionar",
+    "sanctions_manage": "sancionar",
+
+    // Personal
+    "personal_baja": "personal",
+    "personal_veto": "personal",
+    "personal_consultar": "personal",
+    "personal_gestionar": "personal",
+
+    // Ascensos
+    "ascensos_panel": "ascensos",
+    "ascensos_ventana": "ascensos",
+    "ascensos_canal": "ascensos",
+    "ascensos_gestionar": "ascensos",
+    "ascensos_consultar": "ascensos",
+
+    // Horas
+    "hours_admin": "horas",
+    "horas_consultar": "horas",
+
+    // Tickets
+    "ticketpanel": "panel",
+    "crearticketseccion": "panel",
+    "ticket_manage": "panel"
+};
+
 class PermissionManager {
     constructor() {
         this.bot = null;
@@ -261,6 +299,12 @@ class PermissionManager {
         // POLÍTICA SEGURA ANTE FUNCIONALIDAD NO EXISTENTE
         // ========================================================
         if (!feature) {
+            // Comprobar si existe mapeo de herencia hacia el padre
+            const parentKey = FEATURE_PARENT_MAP[featureKey];
+            if (parentKey && this.getFeature(parentKey)) {
+                return this.checkPermission(memberOrUser, parentKey, context);
+            }
+
             return {
                 allowed: false,
                 reason: `La funcionalidad '${featureKey}' no está registrada en el sistema de permisos (política segura: acceso denegado).`,
@@ -287,7 +331,6 @@ class PermissionManager {
             };
         }
 
-        const hasInstitutional = this.hasInstitutionalRole(member);
         const isMaster = this.isMasterAdmin(memberOrUser);
 
         // ========================================================
@@ -307,8 +350,100 @@ class PermissionManager {
         }
 
         // ========================================================
-        // REQUISITO DE PERTENENCIA INSTITUCIONAL (@EjercitoNacional)
+        // REGLA 1: ACCESO POR USUARIO INDIVIDUAL DIRECTO
         // ========================================================
+        if (userId && Array.isArray(feature.allowed_users) && feature.allowed_users.includes(userId)) {
+            return {
+                allowed: true,
+                reason: `Autorizado individualmente por asignación directa de usuario.`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional: true
+            };
+        }
+
+        // ========================================================
+        // REGLA 2: ACCESO POR ROLES AUTORIZADOS ESPECÍFICOS
+        // ========================================================
+        const roleIds = member?.roles?.cache
+            ? Array.from(member.roles.cache.keys()).map(String)
+            : (Array.isArray(member?.roles) ? member.roles.map(r => String(r?.id || r)) : []);
+
+        if (member && Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
+            const matchedRoleId = feature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
+            if (matchedRoleId) {
+                const roleName = member.roles?.cache?.get?.(matchedRoleId)?.name || "Rol autorizado";
+                return {
+                    allowed: true,
+                    reason: `Autorizado mediante el rol configurado: '${roleName}'.`,
+                    category: feature.category,
+                    featureKey,
+                    featureName: feature.name,
+                    requireInstitutional: feature.require_institutional_role,
+                    hasInstitutional: true
+                };
+            }
+        }
+
+        // ========================================================
+        // REGLA 3: HERENCIA JERÁRQUICA DE ROLES DESDE EL COMANDO PADRE
+        // ========================================================
+        const parentKey = FEATURE_PARENT_MAP[featureKey];
+        if (parentKey) {
+            const parentFeature = this.getFeature(parentKey);
+            if (parentFeature && Array.isArray(parentFeature.allowed_roles) && parentFeature.allowed_roles.length > 0) {
+                const matchedParentRoleId = parentFeature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
+                if (matchedParentRoleId) {
+                    const roleName = member?.roles?.cache?.get?.(matchedParentRoleId)?.name || "Rol autorizado";
+                    return {
+                        allowed: true,
+                        reason: `Autorizado mediante herencia del comando principal '${parentFeature.name}' (Rol: '${roleName}').`,
+                        category: feature.category,
+                        featureKey,
+                        featureName: feature.name,
+                        requireInstitutional: feature.require_institutional_role,
+                        hasInstitutional: true
+                    };
+                }
+            }
+
+            // También comprobar si el usuario está autorizado en el padre
+            if (userId && Array.isArray(parentFeature?.allowed_users) && parentFeature.allowed_users.includes(userId)) {
+                return {
+                    allowed: true,
+                    reason: `Autorizado por asignación en el comando principal '${parentFeature.name}'.`,
+                    category: feature.category,
+                    featureKey,
+                    featureName: feature.name,
+                    requireInstitutional: feature.require_institutional_role,
+                    hasInstitutional: true
+                };
+            }
+        }
+
+        // Si la función (o su padre) tenía roles configurados expresamente pero el usuario no tiene ninguno de ellos
+        const hasExplicitRolesConfigured = (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) ||
+            (parentKey && Array.isArray(this.getFeature(parentKey)?.allowed_roles) && this.getFeature(parentKey).allowed_roles.length > 0);
+
+        if (hasExplicitRolesConfigured) {
+            return {
+                allowed: false,
+                reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional: this.hasInstitutionalRole(member)
+            };
+        }
+
+        // ========================================================
+        // REGLA 4: REQUISITO DE PERTENENCIA INSTITUCIONAL (@EjercitoNacional)
+        // (Aplica cuando no hay roles explícitos que otorguen acceso directo)
+        // ========================================================
+        const hasInstitutional = this.hasInstitutionalRole(member);
         if (feature.require_institutional_role && !hasInstitutional) {
             return {
                 allowed: false,
@@ -322,140 +457,47 @@ class PermissionManager {
         }
 
         // ========================================================
-        // REGLA 2: ACCESO POR USUARIO INDIVIDUAL
-        // ========================================================
-        if (userId && Array.isArray(feature.allowed_users) && feature.allowed_users.includes(userId)) {
-            return {
-                allowed: true,
-                reason: `Autorizado individualmente por asignación directa de usuario.`,
-                category: feature.category,
-                featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
-            };
-        }
-
-        // ========================================================
-        // REGLA 1: ACCESO POR ROLES AUTORIZADOS ESPECÍFICOS
-        // ========================================================
-        if (member && Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
-            const roleIds = member.roles?.cache
-                ? Array.from(member.roles.cache.keys())
-                : (Array.isArray(member.roles) ? member.roles : []);
-
-            const matchedRoleId = feature.allowed_roles.find(rId => roleIds.includes(rId));
-            if (matchedRoleId) {
-                const roleName = member.roles?.cache?.get(matchedRoleId)?.name || "Rol autorizado";
-                return {
-                    allowed: true,
-                    reason: `Autorizado mediante el rol configurado: '${roleName}'.`,
-                    category: feature.category,
-                    featureKey,
-                    featureName: feature.name,
-                    requireInstitutional: feature.require_institutional_role,
-                    hasInstitutional
-                };
-            }
-
-            // Si hay roles configurados expresamente y el usuario no posee ninguno
-            return {
-                allowed: false,
-                reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
-                category: feature.category,
-                featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
-            };
-        }
-
-        // ========================================================
         // EVALUACIÓN SEGÚN CATEGORÍA CUANDO NO HAY ROLES EXPLÍCITOS
         // ========================================================
-        if (!feature.allowed_roles || feature.allowed_roles.length === 0) {
-            // OPERATIVOS: Abiertos a todos los integrantes institucionales
-            if (feature.category === CATEGORIES.OPERATIVO) {
-                if (feature.require_institutional_role && hasInstitutional) {
-                    return {
-                        allowed: true,
-                        reason: `Autorizado para todos los integrantes activos de la institución.`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: true,
-                        hasInstitutional: true
-                    };
-                }
-                if (!feature.require_institutional_role) {
-                    return {
-                        allowed: true,
-                        reason: `Función operativa de acceso general autorizada.`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: false,
-                        hasInstitutional
-                    };
-                }
-            }
+        if (feature.category === CATEGORIES.OPERATIVO) {
+            return {
+                allowed: true,
+                reason: `Función operativa de acceso general autorizada.`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional
+            };
+        }
 
-            // CONSULTAS: Acceso según pertenencia o contexto personal
-            if (feature.category === CATEGORIES.CONSULTA) {
-                if (context.isSelf) {
-                    return {
-                        allowed: true,
-                        reason: `Consulta personal autorizada para el titular.`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: false,
-                        hasInstitutional
-                    };
-                }
-                if (!feature.require_institutional_role || hasInstitutional) {
-                    return {
-                        allowed: true,
-                        reason: `Consulta informativa institucional autorizada.`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: feature.require_institutional_role,
-                        hasInstitutional
-                    };
-                }
-            }
+        if (feature.category === CATEGORIES.CONSULTA) {
+            return {
+                allowed: true,
+                reason: context.isSelf ? `Consulta personal autorizada para el titular.` : `Consulta informativa institucional autorizada.`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional
+            };
+        }
 
-            // ADMINISTRATIVO: Restringido por defecto a Alto Mando / Generales
-            if (feature.category === CATEGORIES.ADMINISTRATIVO) {
-                return {
-                    allowed: false,
-                    reason: `Esta función administrativa está restringida exclusivamente al Alto Mando o roles autorizados.`,
-                    category: feature.category,
-                    featureKey,
-                    featureName: feature.name,
-                    requireInstitutional: feature.require_institutional_role,
-                    hasInstitutional
-                };
-            }
-
-            // PERSONALIZADO: Restringido a roles o usuarios asignados específicamente
-            if (feature.category === CATEGORIES.PERSONALIZADO) {
-                return {
-                    allowed: false,
-                    reason: `Esta función personalizada requiere que se te asigne un rol autorizado o permiso individual.`,
-                    category: feature.category,
-                    featureKey,
-                    featureName: feature.name,
-                    requireInstitutional: feature.require_institutional_role,
-                    hasInstitutional
-                };
-            }
+        if (feature.category === CATEGORIES.ADMINISTRATIVO) {
+            return {
+                allowed: false,
+                reason: `Esta función administrativa está restringida exclusivamente al Alto Mando o roles autorizados mediante /permisos.`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional
+            };
         }
 
         return {
             allowed: false,
-            reason: `No posees autorización para utilizar esta función (${feature.category}).`,
+            reason: `Función personalizada restringida sin asignación de roles activa.`,
             category: feature.category,
             featureKey,
             featureName: feature.name,

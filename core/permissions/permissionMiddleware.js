@@ -23,6 +23,7 @@ function resolveFeatureKey(interaction) {
         if (customId.startsWith("TICK_")) return "ticket_manage";
         if (customId.startsWith("SEND_")) return "sendcenter";
         if (customId.startsWith("RECRUIT_APPT_")) return "recruitment_appointment_manage";
+        if (customId.startsWith("PROMO_")) return "ascensos_gestionar";
         return null;
     }
 
@@ -35,12 +36,26 @@ function resolveFeatureKey(interaction) {
         if (sub === "estado") return "reclutamiento_estado";
         if (sub === "cancelar") return "reclutamiento_cancelar";
         if (sub === "finalizar") return "reclutamiento_finalizar";
+        if (sub === "canal-citas") return "recruitment_appointment_manage";
         return "reclutamiento";
     }
 
     if (name === "cita") {
         if (sub === "consultar") return "cita_consultar";
-        return "cita_consultar";
+        return "recruitment_appointment_manage";
+    }
+
+    if (name === "ascensos") {
+        if (sub === "panel") return "ascensos_panel";
+        if (sub === "ventana") return "ascensos_ventana";
+        if (sub === "canal") return "ascensos_canal";
+        if (sub === "consultar") return "ascensos_consultar";
+        return "ascensos";
+    }
+
+    if (name === "sancionar") {
+        if (sub === "roles") return "sancionar_roles";
+        return "sancionar";
     }
 
     if (name === "personal") {
@@ -57,7 +72,7 @@ function resolveFeatureKey(interaction) {
     }
 
     if (name === "horas") {
-        return "horas_consultar";
+        return "horas";
     }
 
     return name;
@@ -95,13 +110,17 @@ module.exports = {
         const context = {};
 
         // Identificar si la consulta es sobre sí mismo (para expedientes o consultas)
-        if (featureKey === "expediente" || featureKey === "horas_consultar") {
+        if (featureKey === "expediente" || featureKey === "horas" || featureKey === "horas_consultar") {
             const targetUser = interaction.options.getUser("soldado");
             context.isSelf = !targetUser || targetUser.id === interaction.user.id;
         }
 
+        const member = (interaction.member?.roles?.cache ? interaction.member : null) ||
+            (interaction.guild ? await interaction.guild.members.fetch(interaction.user.id).catch(() => null) : null) ||
+            interaction.member || interaction.user;
+
         const decision = await permissionManager.checkPermission(
-            interaction.member || interaction.user,
+            member,
             featureKey,
             context
         );
@@ -123,8 +142,12 @@ module.exports = {
      * Retorna true si está autorizado, o false y envía respuesta efímera si está denegado.
      */
     async guardInteraction(interaction, featureKey, context = {}) {
+        const member = (interaction.member?.roles?.cache ? interaction.member : null) ||
+            (interaction.guild ? await interaction.guild.members.fetch(interaction.user.id).catch(() => null) : null) ||
+            interaction.member || interaction.user;
+
         const decision = await permissionManager.checkPermission(
-            interaction.member || interaction.user,
+            member,
             featureKey,
             context
         );
