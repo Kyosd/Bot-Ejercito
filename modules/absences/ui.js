@@ -84,9 +84,14 @@ module.exports = {
                 "INSERT INTO hours_meta (key, value) VALUES ('absences_panel_messageId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 [sent.id]
             );
+            await bot.db.run(
+                "INSERT INTO hours_meta (key, value) VALUES ('absences_panel_channelId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [channel.id]
+            );
             return sent;
         } catch (err) {
             console.error("[absences ui] Error desplegando panel:", err);
+            return null;
         }
     },
 
@@ -95,7 +100,8 @@ module.exports = {
             const metaRow = await bot.db.get("SELECT value FROM hours_meta WHERE key = 'absences_panel_messageId'").catch(() => null);
             if (!metaRow?.value) return;
 
-            const channelId = config.panelChannel;
+            const chanMeta = await bot.db.get("SELECT value FROM hours_meta WHERE key = 'absences_panel_channelId'").catch(() => null);
+            const channelId = chanMeta?.value || config.panelChannel;
             if (!channelId) return;
 
             const channel = await bot.client.channels.fetch(channelId).catch(() => null);

@@ -4,6 +4,28 @@
 const formService = require("../services/formService");
 const recruitmentService = require("../services/recruitmentService");
 const appointmentService = require("../services/appointmentService");
+const { permissionManager } = require("../../../core/permissions");
+const coreConfig = require("../../../core/config");
+const config = require("../config");
+
+async function checkInstructorPermission(member) {
+    if (!member) return false;
+    // 1. Alto mando / Administrador de Discord
+    if (coreConfig.isGeneral(member)) return true;
+    // 2. Roles configurados en config.instructorRoles
+    if (Array.isArray(config.instructorRoles) && config.instructorRoles.length > 0) {
+        const roleIds = member.roles?.cache
+            ? Array.from(member.roles.cache.keys())
+            : (Array.isArray(member.roles) ? member.roles : []);
+        if (config.instructorRoles.some(r => roleIds.includes(r))) return true;
+    }
+    // 3. Sistema centralizado de permisos
+    try {
+        const auth = await permissionManager.canExecute(member, "recruitment_appointment_manage");
+        if (auth.ok) return true;
+    } catch (_) {}
+    return false;
+}
 
 module.exports = {
     name: "interactionCreate",
@@ -52,11 +74,10 @@ module.exports = {
                 if (customId.startsWith("RECRUIT_APPT_ASSIGN:")) {
                     const submissionId = parseInt(customId.split(":")[1], 10);
 
-                    // Verificar permisos de instructor
-                    const canManage = await bot.permissions?.canExecute(interaction.member, "recruitment_appointment_manage");
+                    const canManage = await checkInstructorPermission(interaction.member);
                     if (!canManage) {
                         return interaction.reply({
-                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor militar para gestionar citas.",
+                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor o Alto Mando militar para gestionar citas.",
                             ephemeral: true
                         });
                     }
@@ -65,14 +86,30 @@ module.exports = {
                     return await interaction.showModal(modal);
                 }
 
-                // C) Botón APLAZAR CITA: RECRUIT_APPT_POSTPONE:<submissionId>
+                // C) Botón CONCLUIR CITA (Evaluada y Realizada): RECRUIT_APPT_COMPLETE:<submissionId>
+                if (customId.startsWith("RECRUIT_APPT_COMPLETE:")) {
+                    const submissionId = parseInt(customId.split(":")[1], 10);
+
+                    const canManage = await checkInstructorPermission(interaction.member);
+                    if (!canManage) {
+                        return interaction.reply({
+                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor o Alto Mando militar para evaluar citas.",
+                            ephemeral: true
+                        });
+                    }
+
+                    const modal = appointmentService.buildCompleteModal(submissionId);
+                    return await interaction.showModal(modal);
+                }
+
+                // D) Botón APLAZAR CITA: RECRUIT_APPT_POSTPONE:<submissionId>
                 if (customId.startsWith("RECRUIT_APPT_POSTPONE:")) {
                     const submissionId = parseInt(customId.split(":")[1], 10);
 
-                    const canManage = await bot.permissions?.canExecute(interaction.member, "recruitment_appointment_manage");
+                    const canManage = await checkInstructorPermission(interaction.member);
                     if (!canManage) {
                         return interaction.reply({
-                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor militar para aplazar citas.",
+                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor o Alto Mando militar para aplazar citas.",
                             ephemeral: true
                         });
                     }
@@ -81,14 +118,14 @@ module.exports = {
                     return await interaction.showModal(modal);
                 }
 
-                // D) Botón CANCELAR CITA: RECRUIT_APPT_CANCEL:<submissionId>
+                // E) Botón CANCELAR CITA: RECRUIT_APPT_CANCEL:<submissionId>
                 if (customId.startsWith("RECRUIT_APPT_CANCEL:")) {
                     const submissionId = parseInt(customId.split(":")[1], 10);
 
-                    const canManage = await bot.permissions?.canExecute(interaction.member, "recruitment_appointment_manage");
+                    const canManage = await checkInstructorPermission(interaction.member);
                     if (!canManage) {
                         return interaction.reply({
-                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor militar para cancelar citas.",
+                            content: "<:forbidden:1568246186702274733> No dispones de los permisos de Instructor o Alto Mando militar para cancelar citas.",
                             ephemeral: true
                         });
                     }
@@ -188,6 +225,27 @@ module.exports = {
 
                     return await interaction.editReply({
                         content: `✖️ Cita cancelada correctamente. Se ha notificado al aspirante en su ticket y la solicitud quedó disponible para reasignación en \`gestion-de-citas\`.`
+                    });
+                }
+
+                // E) Modal Concluir Cita: RECRUIT_MODAL_COMPLETE:<submissionId>
+                if (customId.startsWith("RECRUIT_MODAL_COMPLETE:")) {
+                    await interaction.deferReply({ ephemeral: true });
+
+                    const canManage = await checkInstructorPermission(interaction.member);
+                    if (!canManage) {
+                        return await interaction.editReply({
+                            content: "<:forbidden:1568246186702274733> No dispones de permisos de Instructor o Alto Mando militar para concluir citas."
+                        });
+                    }
+
+                    const submissionId = parseInt(customId.split(":")[1], 10);
+                    const observations = interaction.fields.getTextInputValue("observations") || "Cita de evaluación realizada con éxito.";
+
+                    await appointmentService.completeAppointment(bot, submissionId, { observations }, interaction.member);
+
+                    return await interaction.editReply({
+                        content: `✅ Cita concluida y registrada formalmente como **REALIZADA**.\nSe ha notificado al aspirante en su ticket de atención.`
                     });
                 }
             }

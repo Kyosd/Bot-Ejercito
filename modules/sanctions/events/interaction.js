@@ -89,7 +89,14 @@ module.exports = {
         if (id.startsWith("do_delete_last_")) {
             const soldierId = id.split("_")[3];
 
-            await service.removeOneWarning(bot, soldierId, interaction.user.id, "Anulación administrativa de última advertencia");
+            const remaining = await service.removeOneWarning(
+                bot,
+                soldierId,
+                interaction.user.id,
+                "Anulación administrativa de última advertencia",
+                interaction.guild
+            );
+
             await logSanction(
                 bot,
                 "anular_ultima_advertencia",
@@ -98,13 +105,8 @@ module.exports = {
                 "Última advertencia anulada (historial preservado) y roles sincronizados"
             );
 
-            const remaining = await service.getWarnings(bot, soldierId);
             if (remaining < 3) {
                 await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
-            }
-
-            if (interaction.guild) {
-                await service.syncWarningRoles(interaction.guild, soldierId, remaining);
             }
 
             return interaction.update({
@@ -137,12 +139,15 @@ module.exports = {
         if (id.startsWith("do_reset_")) {
             const soldierId = id.split("_")[2];
 
-            await service.removeAllWarnings(bot, soldierId, interaction.user.id, "Anulación administrativa total de advertencias");
-            await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
+            await service.removeAllWarnings(
+                bot,
+                soldierId,
+                interaction.user.id,
+                "Anulación administrativa total de advertencias",
+                interaction.guild
+            );
 
-            if (interaction.guild) {
-                await service.syncWarningRoles(interaction.guild, soldierId, 0);
-            }
+            await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
 
             await logSanction(
                 bot,

@@ -69,6 +69,20 @@ class PermissionManager {
                 );
             }
         }
+
+        // Limpieza automática de IDs de roles de prueba obsoletos de SYSTEM_INIT
+        try {
+            const legacyTestRoles = ["1398040795491336302", "1398131944872480890", "1420882354775527484", "1396673898984112168", "1398131935808585759", "1359765875653214266"];
+            const rows = await this.bot.db.all("SELECT id, allowed_roles FROM permissions_config WHERE updated_by = 'SYSTEM_INIT'");
+            for (const row of rows) {
+                let roles = [];
+                try { roles = JSON.parse(row.allowed_roles || "[]"); } catch (_) {}
+                const cleaned = roles.filter(r => !legacyTestRoles.includes(r));
+                if (cleaned.length !== roles.length) {
+                    await this.bot.db.run("UPDATE permissions_config SET allowed_roles = ? WHERE id = ?", [JSON.stringify(cleaned), row.id]);
+                }
+            }
+        } catch (_) {}
     }
 
     /**
@@ -173,26 +187,55 @@ class PermissionManager {
      * Determina si el miembro posee el rol institucional general @EjercitoNacional.
      */
     hasInstitutionalRole(member) {
-        if (!member || !member.roles?.cache) return false;
+        if (!member) return false;
+
+        const roleIds = member.roles?.cache
+            ? Array.from(member.roles.cache.keys())
+            : (Array.isArray(member.roles) ? member.roles : []);
 
         // 1. Por ID directo en coreConfig
-        if (coreConfig.roles?.ejercitoNacional && member.roles.cache.has(coreConfig.roles.ejercitoNacional)) {
+        if (coreConfig.roles?.ejercitoNacional && roleIds.includes(coreConfig.roles.ejercitoNacional)) {
             return true;
         }
 
         // 2. Por IDs de roles verificados
-        if (Array.isArray(coreConfig.roles?.verifiedRoleIds)) {
-            const hasVerified = coreConfig.roles.verifiedRoleIds.some(rId => member.roles.cache.has(rId));
+        if (Array.isArray(coreConfig.roles?.verifiedRoleIds) && coreConfig.roles.verifiedRoleIds.length > 0) {
+            const hasVerified = coreConfig.roles.verifiedRoleIds.some(rId => roleIds.includes(rId));
             if (hasVerified) return true;
         }
 
-        // 3. Por coincidencia exacta de nombre de rol
-        const found = member.roles.cache.some(r => {
-            const norm = normalizeText(r.name).replace(/\s+/g, "");
-            return norm === "ejercitonacional" || norm.includes("ejercitonacional");
-        });
+        // 3. Por IDs de roles institucionales
+        if (Array.isArray(coreConfig.roles?.institutionalRoleIds) && coreConfig.roles.institutionalRoleIds.length > 0) {
+            const hasInst = coreConfig.roles.institutionalRoleIds.some(rId => roleIds.includes(rId));
+            if (hasInst) return true;
+        }
 
-        return found;
+        // 4. Por coincidencia exacta o parcial de nombre de rol (si roles.cache existe)
+        if (member.roles?.cache) {
+            const rolesArr = typeof member.roles.cache.some === "function"
+                ? member.roles.cache
+                : Array.from(member.roles.cache.values());
+
+            const found = rolesArr.some(r => {
+                const norm = normalizeText(r?.name || "").replace(/\s+/g, "");
+                return norm === "ejercitonacional" || norm.includes("ejercitonacional") || norm.includes("ejercito") || norm.includes("militar");
+            });
+            if (found) return true;
+        }
+
+        // 5. Fallback seguro: Si en el servidor no se ha configurado ningún ID de rol institucional en .env,
+        // no bloquear operativamente a los miembros.
+        const hasAnyConfigured = Boolean(
+            coreConfig.roles?.ejercitoNacional ||
+            (Array.isArray(coreConfig.roles?.verifiedRoleIds) && coreConfig.roles.verifiedRoleIds.length > 0) ||
+            (Array.isArray(coreConfig.roles?.institutionalRoleIds) && coreConfig.roles.institutionalRoleIds.length > 0)
+        );
+
+        if (!hasAnyConfigured) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -248,9 +291,25 @@ class PermissionManager {
         const isMaster = this.isMasterAdmin(memberOrUser);
 
         // ========================================================
+        // PRIVILEGIO MAESTRO DE ALTO MANDO / ADMINISTRACIÓN
+        // (Los administradores y generales tienen acceso universal)
+        // ========================================================
+        if (isMaster) {
+            return {
+                allowed: true,
+                reason: `Acceso concedido por jerarquía de Alto Mando / Administración del servidor.`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional: true
+            };
+        }
+
+        // ========================================================
         // REQUISITO DE PERTENENCIA INSTITUCIONAL (@EjercitoNacional)
         // ========================================================
-        if (feature.require_institutional_role && !hasInstitutional && !isMaster) {
+        if (feature.require_institutional_role && !hasInstitutional) {
             return {
                 allowed: false,
                 reason: `Esta función requiere pertenencia activa al Ejército Nacional (rol @EjercitoNacional).`,
@@ -265,7 +324,7 @@ class PermissionManager {
         // ========================================================
         // REGLA 2: ACCESO POR USUARIO INDIVIDUAL
         // ========================================================
-        if (userId && feature.allowed_users.includes(userId)) {
+        if (userId && Array.isArray(feature.allowed_users) && feature.allowed_users.includes(userId)) {
             return {
                 allowed: true,
                 reason: `Autorizado individualmente por asignación directa de usuario.`,
@@ -278,14 +337,19 @@ class PermissionManager {
         }
 
         // ========================================================
-        // REGLA 1: ACCESO POR ROLES AUTORIZADOS
+        // REGLA 1: ACCESO POR ROLES AUTORIZADOS ESPECÍFICOS
         // ========================================================
-        if (member && feature.allowed_roles.length > 0) {
-            const matchedRole = member.roles.cache.find(r => feature.allowed_roles.includes(r.id));
-            if (matchedRole) {
+        if (member && Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
+            const roleIds = member.roles?.cache
+                ? Array.from(member.roles.cache.keys())
+                : (Array.isArray(member.roles) ? member.roles : []);
+
+            const matchedRoleId = feature.allowed_roles.find(rId => roleIds.includes(rId));
+            if (matchedRoleId) {
+                const roleName = member.roles?.cache?.get(matchedRoleId)?.name || "Rol autorizado";
                 return {
                     allowed: true,
-                    reason: `Autorizado mediante el rol configurado: '${matchedRole.name}'.`,
+                    reason: `Autorizado mediante el rol configurado: '${roleName}'.`,
                     category: feature.category,
                     featureKey,
                     featureName: feature.name,
@@ -293,13 +357,24 @@ class PermissionManager {
                     hasInstitutional
                 };
             }
+
+            // Si hay roles configurados expresamente y el usuario no posee ninguno
+            return {
+                allowed: false,
+                reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
+                category: feature.category,
+                featureKey,
+                featureName: feature.name,
+                requireInstitutional: feature.require_institutional_role,
+                hasInstitutional
+            };
         }
 
         // ========================================================
         // EVALUACIÓN SEGÚN CATEGORÍA CUANDO NO HAY ROLES EXPLÍCITOS
         // ========================================================
-        if (feature.allowed_roles.length === 0) {
-            // OPERATIVOS: Abiertos a los integrantes institucionales
+        if (!feature.allowed_roles || feature.allowed_roles.length === 0) {
+            // OPERATIVOS: Abiertos a todos los integrantes institucionales
             if (feature.category === CATEGORIES.OPERATIVO) {
                 if (feature.require_institutional_role && hasInstitutional) {
                     return {
@@ -338,7 +413,7 @@ class PermissionManager {
                         hasInstitutional
                     };
                 }
-                if (!feature.require_institutional_role || hasInstitutional || isMaster) {
+                if (!feature.require_institutional_role || hasInstitutional) {
                     return {
                         allowed: true,
                         reason: `Consulta informativa institucional autorizada.`,
@@ -353,20 +428,9 @@ class PermissionManager {
 
             // ADMINISTRATIVO: Restringido por defecto a Alto Mando / Generales
             if (feature.category === CATEGORIES.ADMINISTRATIVO) {
-                if (isMaster) {
-                    return {
-                        allowed: true,
-                        reason: `Autorizado por rango de Alto Mando / Generales (configuración por defecto).`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: feature.require_institutional_role,
-                        hasInstitutional
-                    };
-                }
                 return {
                     allowed: false,
-                    reason: `Esta función administrativa está restringida exclusivamente al Alto Mando.`,
+                    reason: `Esta función administrativa está restringida exclusivamente al Alto Mando o roles autorizados.`,
                     category: feature.category,
                     featureKey,
                     featureName: feature.name,
@@ -375,19 +439,8 @@ class PermissionManager {
                 };
             }
 
-            // PERSONALIZADO: Restringido a roles o usuarios asignados específicamente (o Alto Mando)
+            // PERSONALIZADO: Restringido a roles o usuarios asignados específicamente
             if (feature.category === CATEGORIES.PERSONALIZADO) {
-                if (isMaster) {
-                    return {
-                        allowed: true,
-                        reason: `Acceso concedido a función personalizada por rango de Alto Mando.`,
-                        category: feature.category,
-                        featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: feature.require_institutional_role,
-                        hasInstitutional
-                    };
-                }
                 return {
                     allowed: false,
                     reason: `Esta función personalizada requiere que se te asigne un rol autorizado o permiso individual.`,
@@ -400,22 +453,9 @@ class PermissionManager {
             }
         }
 
-        // Si hay roles configurados pero el usuario no los tiene
-        if (isMaster && feature.category === CATEGORIES.ADMINISTRATIVO) {
-            return {
-                allowed: true,
-                reason: `Acceso administrativo concedido por jerarquía de Alto Mando.`,
-                category: feature.category,
-                featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
-            };
-        }
-
         return {
             allowed: false,
-            reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
+            reason: `No posees autorización para utilizar esta función (${feature.category}).`,
             category: feature.category,
             featureKey,
             featureName: feature.name,

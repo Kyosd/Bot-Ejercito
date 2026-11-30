@@ -9,6 +9,7 @@ const {
 } = require("discord.js");
 
 const service = require("../service");
+const { permissionMiddleware } = require("../../../core/permissions");
 
 module.exports = {
     name: "interactionCreate",
@@ -20,6 +21,9 @@ module.exports = {
             // ============================
             if (interaction.isButton()) {
                 if (interaction.customId === "ABSENCE_OPEN") {
+                    const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                    if (!allowed) return;
+
                     const existing = await service.isAbsent(bot, interaction.user.id);
                     if (existing) {
                         return interaction.reply({
@@ -66,6 +70,9 @@ module.exports = {
                 }
 
                 if (interaction.customId === "ABSENCE_END_MY") {
+                    const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                    if (!allowed) return;
+
                     const active = await service.isAbsent(bot, interaction.user.id);
                     if (!active) {
                         return interaction.reply({
@@ -86,6 +93,9 @@ module.exports = {
             // ENVÍO DEL MODAL
             // ============================
             if (interaction.isModalSubmit() && interaction.customId === "ABSENCE_MODAL") {
+                const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                if (!allowed) return;
+
                 const reason = interaction.fields.getTextInputValue("absence_reason").trim();
                 const duration = interaction.fields.getTextInputValue("absence_duration").trim();
                 const details = interaction.fields.getTextInputValue("absence_details")?.trim();

@@ -3,10 +3,10 @@
 
 module.exports = {
     // Canal oficial de citas
-    appointmentChannelId: process.env.CHANNEL_RECRUITMENT_APPOINTMENTS || process.env.CHANNEL_APPOINTMENTS || null,
+    appointmentChannelId: process.env.CHANNEL_RECRUITMENT_APPOINTMENTS || process.env.CHANNEL_APPOINTMENTS || process.env.CHANNEL_CITAS || null,
 
     // Roles de instructores para citas (fallback si no se configuran mediante el sistema de permisos)
-    instructorRoles: (process.env.ROLE_INSTRUCTORS_IDS || "")
+    instructorRoles: (process.env.ROLE_INSTRUCTORS_IDS || process.env.ROLE_INSTRUCTOR_IDS || "")
         .split(",")
         .map(id => id.trim())
         .filter(Boolean),

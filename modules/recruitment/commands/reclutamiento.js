@@ -17,8 +17,8 @@ module.exports = {
                 .setDescription("Inicia el proceso de selección y la Fase 1 en un ticket")
                 .addUserOption(opt =>
                     opt.setName("aspirante")
-                        .setDescription("Aspirante que iniciará el proceso de reclutamiento")
-                        .setRequired(true)
+                        .setDescription("Aspirante que iniciará el proceso (opcional si estás en su ticket)")
+                        .setRequired(false)
                 )
                 .addChannelOption(opt =>
                     opt.setName("canal")
@@ -100,6 +100,18 @@ module.exports = {
                         .setDescription("Aspirante evaluado (opcional si estás en su ticket)")
                         .setRequired(false)
                 )
+        )
+        // 6. VINCULAR CANAL DE CITAS
+        .addSubcommand(sub =>
+            sub
+                .setName("canal-citas")
+                .setDescription("Configura el canal oficial de recepción y gestión de citas de instrucción")
+                .addChannelOption(opt =>
+                    opt.setName("canal")
+                        .setDescription("Canal de texto oficial de citas")
+                        .addChannelTypes(ChannelType.GuildText)
+                        .setRequired(true)
+                )
         ),
 
     async execute(bot, interaction) {
@@ -113,12 +125,29 @@ module.exports = {
             if (subcmd === "iniciar") {
                 await interaction.deferReply({ ephemeral: true });
 
-                const applicant = interaction.options.getUser("aspirante");
                 const targetChannel = interaction.options.getChannel("canal") || interaction.channel;
 
                 if (!targetChannel.isTextBased()) {
                     return await interaction.editReply({
                         content: "<:forbidden:1568246186702274733> El canal seleccionado no es un canal de texto válido."
+                    });
+                }
+
+                let applicant = interaction.options.getUser("aspirante");
+                // Si no se proporcionó aspirante, intentar detectarlo del ticket actual
+                if (!applicant) {
+                    const ticketRow = await db.get(
+                        "SELECT * FROM tickets WHERE channel_id = ? ORDER BY id DESC LIMIT 1",
+                        [targetChannel.id]
+                    );
+                    if (ticketRow?.user_id) {
+                        applicant = await bot.client.users.fetch(ticketRow.user_id).catch(() => null);
+                    }
+                }
+
+                if (!applicant) {
+                    return await interaction.editReply({
+                        content: "<:forbidden:1568246186702274733> Debes especificar el usuario aspirante mediante el parámetro `aspirante`."
                     });
                 }
 
@@ -257,6 +286,20 @@ module.exports = {
 
                 return await interaction.editReply({
                     content: `<:check:1563959567191244892> Dictamen **${decision}** registrado formalmente para el expediente **#${process.id}** (<@${process.applicant_id}>).`
+                });
+            }
+
+            // ========================================================
+            // 6. SUBCOMANDO: CANAL-CITAS
+            // ========================================================
+            if (subcmd === "canal-citas") {
+                await interaction.deferReply({ ephemeral: true });
+                const channel = interaction.options.getChannel("canal");
+                const appointmentService = require("../services/appointmentService");
+                await appointmentService.setAppointmentChannel(bot, channel.id);
+
+                return await interaction.editReply({
+                    content: `<:check:1563959567191244892> Canal de gestión de citas configurado exitosamente en <#${channel.id}>.\nTodas las solicitudes de fases completadas se publicarán allí automáticamente.`
                 });
             }
         } catch (err) {

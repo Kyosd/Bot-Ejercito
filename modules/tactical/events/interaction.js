@@ -4,8 +4,8 @@ const {
     EmbedBuilder
 } = require("discord.js");
 
-const coreConfig =
-    require("../../../core/config");
+const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     name: "interactionCreate",
@@ -14,19 +14,12 @@ module.exports = {
 
         if (!interaction.isButton()) return;
 
-        if (
-            interaction.customId !==
-            "TACTICAL_DEPLOY"
-        ) return;
+        if (interaction.customId !== "TACTICAL_DEPLOY") return;
 
-        if (
-            !coreConfig.isGeneral(
-                interaction.member
-            )
-        ) {
+        const auth = await permissionManager.canExecute(interaction.member, "tactical_deploy");
+        if (!auth.ok) {
             return interaction.reply({
-                content:
-                    "<:forbidden:1568246186702274733> No tienes autorización del Alto Mando.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para desplegar alertas tácticas.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

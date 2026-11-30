@@ -289,6 +289,40 @@ module.exports = {
             [cleanDecision, now, actorMember.id, reason, now, process.id]
         );
 
+        // Si el aspirante fue APROBADO, otorgarle automáticamente el rol institucional de la facción
+        let roleAssigned = false;
+        if (cleanDecision === "APROBADO") {
+            try {
+                const guild = actorMember.guild;
+                const member = await guild.members.fetch(process.applicant_id).catch(() => null);
+                if (member) {
+                    const coreConfig = require("../../../core/config");
+                    const roleToAssign = coreConfig.roles?.ejercitoNacional || (coreConfig.roles?.verifiedRoleIds?.[0]);
+                    if (roleToAssign) {
+                        await member.roles.add(roleToAssign).catch(() => null);
+                        roleAssigned = true;
+                    }
+                    if (Array.isArray(coreConfig.roles?.unverifiedRoleIds)) {
+                        for (const unvId of coreConfig.roles.unverifiedRoleIds) {
+                            if (member.roles.cache.has(unvId)) {
+                                await member.roles.remove(unvId).catch(() => null);
+                            }
+                        }
+                    }
+
+                    // Registrar o activar perfil de soldado
+                    await db.run(
+                        `INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, display_name, institutional_status)
+                         VALUES (?, 'Soldado Regular', 'Ejército Nacional', ?, '[]', ?, 'ACTIVE')
+                         ON CONFLICT(user_id) DO UPDATE SET institutional_status = 'ACTIVE'`,
+                        [process.applicant_id, now, member.displayName || process.applicant_tag || "Soldado"]
+                    ).catch(() => null);
+                }
+            } catch (err) {
+                console.error("[recruitment] Error asignando rol al aspirante aprobado:", err.message);
+            }
+        }
+
         const ticketChannel = bot.client.channels.cache.get(process.channel_id) ||
             await bot.client.channels.fetch(process.channel_id).catch(() => null);
 
@@ -299,7 +333,7 @@ module.exports = {
                 .setTitle(isApproved ? "🎖️ DICTAMEN FINAL: ASPIRANTE APROBADO" : "⛔ DICTAMEN FINAL: POSTULACIÓN RECHAZADA")
                 .setDescription(
                     isApproved ?
-                        `¡Felicitaciones <@${process.applicant_id}>! Has superado exitosamente las tres fases de selección militar y has sido **APROBADO** para ingresar al Ejército Nacional.\n\n` +
+                        `¡Felicitaciones <@${process.applicant_id}>! Has superado exitosamente las tres fases de selección militar y has sido **APROBADO** para ingresar al Ejército Nacional.${roleAssigned ? "\n\n*(Rol institucional asignado correctamente)*" : ""}\n\n` +
                         `**Observaciones / Asignación:** ${reason}\n` +
                         `**Evaluador:** <@${actorMember.id}>` :
                         `Estimado <@${process.applicant_id}>, tras la evaluación de tus formularios y entrevistas, tu solicitud de ingreso ha sido **RECHAZADA** en esta convocatoria.\n\n` +

@@ -9,19 +9,30 @@ module.exports = {
     /**
      * Localiza el canal "gestion-de-citas" en el servidor
      */
-    async getAppointmentChannel(guild) {
+    async getAppointmentChannel(guild, bot = null) {
         if (!guild) return null;
 
-        // 1. Por ID en configuración / env
-        if (config.appointmentChannelId) {
-            const ch = guild.channels.cache.get(config.appointmentChannelId) ||
-                await guild.channels.fetch(config.appointmentChannelId).catch(() => null);
-            if (ch && ch.isTextBased()) return ch;
+        // 1. Por ID guardado en base de datos (hours_meta)
+        if (bot?.db) {
+            try {
+                const row = await bot.db.get("SELECT value FROM hours_meta WHERE key = 'recruitment_appointments_channelId'");
+                if (row?.value) {
+                    const ch = guild?.channels?.cache?.get?.(row.value) || await guild?.channels?.fetch?.(row.value).catch(() => null);
+                    if (ch && typeof ch.isTextBased === "function" && ch.isTextBased()) return ch;
+                }
+            } catch (_) {}
         }
 
-        // 2. Por nombre exacto o aproximado "gestion-de-citas"
-        const channels = await guild.channels.fetch().catch(() => guild.channels.cache);
-        const list = Array.isArray(channels) ? channels : (channels.values ? Array.from(channels.values()) : []);
+        // 2. Por ID en configuración / env
+        if (config.appointmentChannelId) {
+            const ch = guild?.channels?.cache?.get?.(config.appointmentChannelId) ||
+                await guild?.channels?.fetch?.(config.appointmentChannelId).catch(() => null);
+            if (ch && typeof ch.isTextBased === "function" && ch.isTextBased()) return ch;
+        }
+
+        // 3. Por nombre exacto o aproximado "gestion-de-citas" o "citas"
+        const channels = await (guild?.channels?.fetch ? guild.channels.fetch().catch(() => guild?.channels?.cache) : guild?.channels?.cache);
+        const list = Array.isArray(channels) ? channels : (channels?.values ? Array.from(channels.values()) : []);
         const found = list.find(c =>
             c && typeof c.isTextBased === "function" && c.isTextBased() && c.name && (
                 c.name.toLowerCase() === "gestion-de-citas" ||
@@ -32,6 +43,19 @@ module.exports = {
         );
 
         return found || null;
+    },
+
+    /**
+     * Guarda el canal de citas en la base de datos
+     */
+    async setAppointmentChannel(bot, channelId) {
+        if (!bot?.db || !channelId) return false;
+        await bot.db.run(
+            "INSERT INTO hours_meta (key, value) VALUES ('recruitment_appointments_channelId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [channelId]
+        );
+        config.appointmentChannelId = channelId;
+        return true;
     },
 
     /**
@@ -50,9 +74,16 @@ module.exports = {
             (bot.client.guilds.cache.values ? bot.client.guilds.cache.values().next().value : null);
         if (!guild) return;
 
-        const apptChannel = await this.getAppointmentChannel(guild);
+        const apptChannel = await this.getAppointmentChannel(guild, bot);
         if (!apptChannel) {
-            console.warn("[recruitment] ⚠️ Canal 'gestion-de-citas' no encontrado en el servidor. Configure CHANNEL_RECRUITMENT_APPOINTMENTS.");
+            console.warn("[recruitment] ⚠️ Canal 'gestion-de-citas' no encontrado en el servidor. Configure CHANNEL_RECRUITMENT_APPOINTMENTS o use /reclutamiento canal-citas.");
+            const ticketChannel = bot.client.channels.cache.get(process.channel_id) ||
+                await bot.client.channels.fetch(process.channel_id).catch(() => null);
+            if (ticketChannel && ticketChannel.isTextBased()) {
+                await ticketChannel.send({
+                    content: "⚠️ **Aviso a los Instructores:** No se ha configurado el canal de `gestion-de-citas`. La solicitud de cita del aspirante quedó registrada pero no pudo publicarse en el tablón. Configúralo con `/reclutamiento canal-citas <canal>`."
+                }).catch(() => null);
+            }
             return;
         }
 
@@ -209,6 +240,26 @@ module.exports = {
                         .setPlaceholder("CANCELAR")
                         .setRequired(true)
                         .setMaxLength(15)
+                )
+            );
+    },
+
+    /**
+     * Modal para Concluir Cita (Evaluada y Realizada)
+     */
+    buildCompleteModal(submissionId) {
+        return new ModalBuilder()
+            .setCustomId(`RECRUIT_MODAL_COMPLETE:${submissionId}`)
+            .setTitle(`Concluir Cita — Solicitud #${submissionId}`.substring(0, 45))
+            .addComponents(
+                new ActionRowBuilder().addComponents(
+                    new TextInputBuilder()
+                        .setCustomId("observations")
+                        .setLabel("Observaciones / Calificación de la Cita")
+                        .setStyle(TextInputStyle.Paragraph)
+                        .setPlaceholder("Comentarios del desempeño del aspirante, notas o instrucciones")
+                        .setRequired(false)
+                        .setMaxLength(400)
                 )
             );
     },
@@ -405,6 +456,60 @@ module.exports = {
                 const notifEmbed = embeds.appointmentTicketNotificationEmbed("CANCELLED", appt, sub, data);
                 await ticketChannel.send({
                     content: `<@${process.applicant_id}> 📢 Notificación sobre tu cita de instrucción.`,
+                    embeds: [notifEmbed]
+                }).catch(() => null);
+            }
+        }
+    },
+
+    /**
+     * Concluir cita (Evaluada y Realizada con éxito)
+     */
+    async completeAppointment(bot, submissionId, data, actorMember) {
+        const db = bot.db;
+        const sub = await db.get("SELECT * FROM recruitment_phase_submissions WHERE id = ?", [submissionId]);
+        if (!sub) throw new Error("Solicitud no encontrada.");
+
+        const appt = await db.get("SELECT * FROM recruitment_appointments WHERE id = ?", [sub.appointment_id]);
+        if (!appt) throw new Error("No existe una cita activa para concluir.");
+
+        const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
+        const now = Date.now();
+
+        // 1. Guardar log histórico
+        await db.run(
+            `INSERT INTO recruitment_appointment_logs (
+                appointment_id, submission_id, action, performed_by,
+                old_date, new_date, observations, created_at
+            ) VALUES (?, ?, 'COMPLETED', ?, ?, ?, ?, ?)`,
+            [appt.id, sub.id, actorMember.id, appt.appointment_date, appt.appointment_date, data.observations || "Cita realizada exitosamente", now]
+        );
+
+        // 2. Actualizar cita a CITA_REALIZADA
+        await db.run(
+            `UPDATE recruitment_appointments SET status = 'CITA_REALIZADA', observations = COALESCE(?, observations), updated_at = ? WHERE id = ?`,
+            [data.observations || appt.observations, now, appt.id]
+        );
+
+        // 3. Actualizar submission a CITA_REALIZADA
+        await db.run(
+            `UPDATE recruitment_phase_submissions SET status = 'CITA_REALIZADA' WHERE id = ?`,
+            [sub.id]
+        );
+
+        // 4. Actualizar mensaje en gestion-de-citas
+        await this.refreshAppointmentMessage(bot, sub.id);
+
+        // 5. Notificar en el ticket
+        if (process) {
+            const ticketChannel = bot.client.channels.cache.get(process.channel_id) ||
+                await bot.client.channels.fetch(process.channel_id).catch(() => null);
+
+            if (ticketChannel && ticketChannel.isTextBased()) {
+                const updatedAppt = await db.get("SELECT * FROM recruitment_appointments WHERE id = ?", [appt.id]);
+                const notifEmbed = embeds.appointmentTicketNotificationEmbed("COMPLETED", updatedAppt, sub, data);
+                await ticketChannel.send({
+                    content: `<@${process.applicant_id}> ✅ Tu cita de evaluación para la **Fase ${sub.phase}** ha sido completada con éxito.`,
                     embeds: [notifEmbed]
                 }).catch(() => null);
             }

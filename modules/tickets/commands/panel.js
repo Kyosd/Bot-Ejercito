@@ -11,6 +11,7 @@ const {
 } = require("discord.js");
 
 const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 const panelManager = require("../panelManager");
 
 module.exports = {
@@ -513,9 +514,10 @@ module.exports = {
     // EXECUTE
     // ============================================================
     async execute(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const auth = await permissionManager.canExecute(interaction.member, "panel");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<a:warning:1565451290367107092> Solo el Alto Mando tiene autorización para administrar los paneles de atención.",
+                content: `<a:warning:1565451290367107092> No tienes autorización para administrar paneles de atención.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

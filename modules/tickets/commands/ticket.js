@@ -4,6 +4,7 @@
 const { SlashCommandBuilder } = require("discord.js");
 const service = require("../service");
 const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -58,16 +59,18 @@ module.exports = {
         }
 
         if (sub === "add") {
-            if (!coreConfig.isGeneral(interaction.member)) {
-                return interaction.reply({ content: "<:forbidden:1568246186702274733> Solo el personal autorizado puede añadir miembros al ticket.", ephemeral: true });
+            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
+            if (!auth.ok) {
+                return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede añadir miembros al ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
             }
             const target = interaction.options.getUser("usuario");
             return service.addUser(bot, interaction, target);
         }
 
         if (sub === "remove") {
-            if (!coreConfig.isGeneral(interaction.member)) {
-                return interaction.reply({ content: "<:forbidden:1568246186702274733> Solo el personal autorizado puede expulsar miembros del ticket.", ephemeral: true });
+            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
+            if (!auth.ok) {
+                return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede expulsar miembros del ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
             }
             const target = interaction.options.getUser("usuario");
             return service.removeUser(bot, interaction, target);

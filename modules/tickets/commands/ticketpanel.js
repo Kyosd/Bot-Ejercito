@@ -10,6 +10,7 @@ const {
 } = require("discord.js");
 
 const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 const ticketConfig = require("../config");
 
 module.exports = {
@@ -24,9 +25,10 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const auth = await permissionManager.canExecute(interaction.member, "ticketpanel");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<:forbidden:1568246186702274733> No tienes autorización del Alto Mando para desplegar el panel de tickets.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para desplegar el panel de tickets.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

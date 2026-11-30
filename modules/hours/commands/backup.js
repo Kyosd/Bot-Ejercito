@@ -3,6 +3,7 @@
 
 const { SlashCommandBuilder, AttachmentBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -10,9 +11,10 @@ module.exports = {
         .setDescription("Genera y descarga una copia de seguridad completa de la base de datos (Solo Mando)"),
 
     async execute(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const auth = await permissionManager.canExecute(interaction.member, "backup");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<a:warning:1565451290367107092> No tienes autorización del Alto Mando para exportar datos del sistema.",
+                content: `<a:warning:1565451290367107092> No tienes autorización para exportar datos del sistema.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

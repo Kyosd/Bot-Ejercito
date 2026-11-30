@@ -2,6 +2,7 @@
 "use strict";
 
 require("dotenv").config();
+const { PermissionFlagsBits } = require("discord.js");
 
 function splitIds(value) {
     return String(value || "")
@@ -110,19 +111,38 @@ const config = {
         return embed;
     },
 
-    // Verificador universal de permisos de Mando / General
+    // Verificador universal de permisos de Mando / General / Administrador
     isGeneral(memberOrUser) {
         if (!memberOrUser) return false;
         const id = typeof memberOrUser === "string" ? memberOrUser : (memberOrUser.id || memberOrUser.user?.id);
         if (!id) return false;
 
-        // Verificar por ID de usuario
+        // 1. Verificar por ID directo de usuario en lista de generales/alto mando
         if (config.generals.includes(id)) return true;
 
-        // Verificar por roles (si es GuildMember)
-        const rolesCache = memberOrUser.roles?.cache;
-        if (rolesCache) {
-            return rolesCache.some(role => config.generals.includes(role.id));
+        // 2. Si es el propietario del servidor (Guild Owner)
+        const guild = memberOrUser.guild;
+        if (guild && guild.ownerId === id) return true;
+
+        // 3. Si posee permisos nativos de Administrador o Gestionar Servidor en Discord
+        const perms = memberOrUser.permissions;
+        if (perms && typeof perms.has === "function") {
+            try {
+                if (perms.has(PermissionFlagsBits.Administrator) || perms.has(PermissionFlagsBits.ManageGuild)) {
+                    return true;
+                }
+            } catch (_) {}
+        }
+
+        // 4. Verificar por roles (tanto GuildMember con .roles.cache como APIGuildMember con .roles como array)
+        if (memberOrUser.roles) {
+            const roleIds = memberOrUser.roles.cache
+                ? Array.from(memberOrUser.roles.cache.keys())
+                : (Array.isArray(memberOrUser.roles) ? memberOrUser.roles : []);
+
+            if (roleIds.some(rId => config.generals.includes(rId))) {
+                return true;
+            }
         }
 
         return false;

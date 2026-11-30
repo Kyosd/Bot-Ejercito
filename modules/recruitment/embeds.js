@@ -186,7 +186,16 @@ module.exports = {
     buildAppointmentButtons(submissionStatus, submissionId) {
         const row = new ActionRowBuilder();
 
-        if (submissionStatus === "PENDIENTE_ASIGNACION" || submissionStatus === "CITA_CANCELADA") {
+        if (submissionStatus === "CITA_REALIZADA") {
+            row.addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`RECRUIT_APPT_DONE:${submissionId}`)
+                    .setLabel("CITA REALIZADA Y EVALUADA")
+                    .setStyle(ButtonStyle.Success)
+                    .setEmoji("✅")
+                    .setDisabled(true)
+            );
+        } else if (submissionStatus === "PENDIENTE_ASIGNACION" || submissionStatus === "CITA_CANCELADA") {
             row.addComponents(
                 new ButtonBuilder()
                     .setCustomId(`RECRUIT_APPT_ASSIGN:${submissionId}`)
@@ -197,6 +206,11 @@ module.exports = {
         } else {
             // CITA_ASIGNADA o CITA_APLAZADA
             row.addComponents(
+                new ButtonBuilder()
+                    .setCustomId(`RECRUIT_APPT_COMPLETE:${submissionId}`)
+                    .setLabel("CONCLUIR CITA")
+                    .setStyle(ButtonStyle.Success)
+                    .setEmoji("✅"),
                 new ButtonBuilder()
                     .setCustomId(`RECRUIT_APPT_POSTPONE:${submissionId}`)
                     .setLabel("APLAZAR CITA")
@@ -246,6 +260,18 @@ module.exports = {
                     { name: "⏰ Nueva Hora", value: `**${appointment.appointment_time}**`, inline: true },
                     { name: "📌 Motivo del Aplazamiento", value: details.reason || "Reorganización operativa", inline: false },
                     { name: "📝 Observaciones", value: details.observations || "*Ninguna*", inline: false }
+                );
+        } else if (action === "COMPLETED") {
+            embed
+                .setColor(config.colors.success)
+                .setTitle(`✅ CITA CONCLUIDA — FASE ${submission.phase}`)
+                .setDescription(
+                    `Tu cita de evaluación para la **Fase ${submission.phase}** ha sido completada por el cuerpo de instructores.\n\n` +
+                    "Permanece atento a las indicaciones en este ticket para el avance de fase o dictamen institucional."
+                )
+                .addFields(
+                    { name: "👨‍🏫 Instructor Evaluador", value: `<@${appointment.instructor_id}> (${appointment.instructor_name || "Instructor"})`, inline: true },
+                    { name: "📝 Observaciones / Dictamen", value: details.observations || "Instrucción completada satisfactoriamente.", inline: false }
                 );
         } else if (action === "CANCELLED") {
             embed

@@ -11,6 +11,7 @@ const {
 } = require("discord.js");
 
 const coreConfig = require("../../../core/config");
+const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -45,9 +46,10 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        if (!coreConfig.isGeneral(interaction.member)) {
+        const auth = await permissionManager.canExecute(interaction.member, "crearticketseccion");
+        if (!auth.ok) {
             return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Solo el Alto Mando tiene autorización para crear secciones de tickets.",
+                content: `<:forbidden:1568246186702274733> No tienes autorización para crear secciones de tickets.\n*Detalle:* ${auth.reason}`,
                 ephemeral: true
             });
         }

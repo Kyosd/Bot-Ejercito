@@ -129,7 +129,11 @@ class Database {
             "ALTER TABLE sanctions ADD COLUMN observations TEXT DEFAULT NULL",
             `ALTER TABLE sanctions ADD COLUMN revoked_by TEXT DEFAULT NULL`,
             `ALTER TABLE sanctions ADD COLUMN revoked_at ${intBig} DEFAULT NULL`,
-            "ALTER TABLE sanctions ADD COLUMN revoke_reason TEXT DEFAULT NULL"
+            "ALTER TABLE sanctions ADD COLUMN revoke_reason TEXT DEFAULT NULL",
+            "ALTER TABLE sanctions ADD COLUMN fine_percentage INTEGER DEFAULT 0",
+            `ALTER TABLE sanctions ADD COLUMN observation_until ${intBig} DEFAULT NULL`,
+            "ALTER TABLE sanctions ADD COLUMN demotion_ranks INTEGER DEFAULT 0",
+            "ALTER TABLE sanctions ADD COLUMN cupula_case INTEGER DEFAULT 0"
         ];
         for (const sql of sanctionAlters) {
             try { await this.exec(sql); } catch (_) {}
@@ -659,6 +663,31 @@ class Database {
                 reason TEXT DEFAULT NULL,
                 observations TEXT DEFAULT NULL,
                 created_at ${intBig} NOT NULL
+            );
+        `);
+
+        // 14. SISTEMA DE ASCENSOS INSTITUCIONALES POST-CEREMONIA
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS promotion_requests (
+                id ${pkAuto},
+                user_id TEXT NOT NULL,
+                user_tag TEXT NOT NULL,
+                current_rank TEXT NOT NULL,
+                claimed_rank TEXT NOT NULL,
+                authorized_by TEXT NOT NULL,
+                ceremony_date TEXT NOT NULL,
+                evidence TEXT DEFAULT NULL,
+                status TEXT DEFAULT 'PENDIENTE',
+                dispatch_channel_id TEXT DEFAULT NULL,
+                dispatch_message_id TEXT DEFAULT NULL,
+                reviewed_by TEXT DEFAULT NULL,
+                reviewed_by_tag TEXT DEFAULT NULL,
+                reviewed_at ${intBig} DEFAULT NULL,
+                new_role_id TEXT DEFAULT NULL,
+                removed_role_id TEXT DEFAULT NULL,
+                rejection_reason TEXT DEFAULT NULL,
+                created_at ${intBig} NOT NULL,
+                updated_at ${intBig} NOT NULL
             );
         `);
 

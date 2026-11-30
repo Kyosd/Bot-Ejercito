@@ -14,15 +14,24 @@ let config = null;
 // ============================================================
 // PERMISOS
 // ============================================================
-function canSend(member) {
+async function canSend(member) {
     if (!member) return false;
     if (coreConfig.isGeneral(member)) return true;
 
+    try {
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(member, "sendcenter");
+        if (auth.ok) return true;
+    } catch (_) {}
+
     const id = member.id;
     const hasUser = config?.allowedUsers?.includes(id);
-    const hasRole = member.roles?.cache?.some(r => config?.allowedRoles?.includes(r.id));
+    const roleIds = member.roles?.cache
+        ? Array.from(member.roles.cache.keys())
+        : (Array.isArray(member.roles) ? member.roles : []);
+    const hasRole = Array.isArray(config?.allowedRoles) && config.allowedRoles.some(r => roleIds.includes(r));
 
-    return hasUser || hasRole;
+    return Boolean(hasUser || hasRole);
 }
 
 function isValidHttpUrl(string) {

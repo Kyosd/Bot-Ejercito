@@ -21,7 +21,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Administración de Permisos",
         description: "Consultar, probar y configurar roles y accesos del bot",
         category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: ["1398131944872480890","1420882354775527484","1396673898984112168"],   // Por defecto solo Generales / Alto Mando
+        allowed_roles: [],   // Por defecto Mando y Administradores de Discord
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
@@ -35,7 +35,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Registrar Arresto Civil",
         description: "Asentar procedimiento de arresto de infractores con pruebas",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"], // Abierto a todos los integrantes activos
+        allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
         require_institutional_role: true, // Requiere @EjercitoNacional
         enabled: true
@@ -49,7 +49,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Registrar Abastecimiento Propio",
         description: "Registrar cargas logísticas de patrulla realizadas por el soldado",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"], // Abierto a todos los integrantes activos
+        allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -59,7 +59,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Registrar Abastecimiento de Terceros",
         description: "Permite asentar abastecimientos en nombre de otro efectivo",
         category: CATEGORIES.ADMINISTRATIVO, // Por defecto Mando; configurable a suboficiales o roles operativos desde Discord
-        allowed_roles: ["1398040795491336302"], // Abierto a todos los integrantes activos
+        allowed_roles: [], // Configurable a roles operativos o Mando
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -73,7 +73,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Control de Guardia y Turno de Horas",
         description: "Iniciar, pausar y finalizar servicio militar en el panel en vivo",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -83,7 +83,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Consultar Horas de Servicio",
         description: "Comando /horas para ver el tiempo acumulado propio o de otro soldado",
         category: CATEGORIES.CONSULTA,
-        allowed_roles: ["1398040795491336302"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
@@ -117,7 +117,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Reportar Ausencia / Inactividad",
         description: "Solicitar permiso temporal justificado o reincorporarse",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"], // Abierto a todos los integrantes activos
+        allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -141,7 +141,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Consultar Hoja de Vida / Expediente",
         description: "Comando /expediente para revisar estadísticas, condecoraciones y rango",
         category: CATEGORIES.CONSULTA,
-        allowed_roles: ["1398040795491336302"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
@@ -214,6 +214,16 @@ const DEFAULT_PERMISSIONS = {
         require_institutional_role: true,
         enabled: true
     },
+    "sancionar_roles": {
+        module: "sanctions",
+        name: "Configurar Roles Disciplinarios",
+        description: "Comando /sancionar roles para definir el rol separador y los 4 roles de faltas",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
 
     // ========================================================
     // MÓDULO: SENDCENTER (Administrativo)
@@ -247,7 +257,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Confirmar Asistencia Táctica",
         description: "Registrar asistencia / retardo a convocatorias tácticas",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -291,7 +301,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Gestión Operativa de Tickets",
         description: "Reclamar ticket, añadir miembros y expulsar usuarios de canales de atención",
         category: CATEGORIES.OPERATIVO,
-        allowed_roles: ["1398040795491336302"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -301,7 +311,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Uso Personal de Tickets",
         description: "Abrir, cerrar o solicitar transcripción de su propio ticket de atención",
         category: CATEGORIES.CONSULTA,
-        allowed_roles: ["1398040795491336302","1359765875653214266"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
@@ -325,7 +335,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Aprobar / Rechazar Verificaciones",
         description: "Resolver solicitudes de identidad, asignar placas y apodos militares",
         category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: ["1398131935808585759"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: true,
         enabled: true
@@ -335,7 +345,7 @@ const DEFAULT_PERMISSIONS = {
         name: "Solicitar Verificación de Identidad",
         description: "Abrir formulario de verificación militar para aspirantes o nuevos soldados",
         category: CATEGORIES.CONSULTA,
-        allowed_roles: ["1398131935808585759"],
+        allowed_roles: [],
         allowed_users: [],
         require_institutional_role: false,
         enabled: true
@@ -418,10 +428,64 @@ const DEFAULT_PERMISSIONS = {
         module: "recruitment",
         name: "Gestión de Citas (Instructores)",
         description: "Asignar, aplazar y cancelar citas desde el canal gestion-de-citas",
-        category: CATEGORIES.PERSONALIZADO, // Configurable a roles de instructores desde Discord
+        category: CATEGORIES.ADMINISTRATIVO, // Alto Mando y roles de instructores autorizados
         allowed_roles: [],
         allowed_users: [],
         require_institutional_role: true,
+        enabled: true
+    },
+
+    // ========================================================
+    // MÓDULO: PROMOTIONS (Ascensos Post-Ceremonia)
+    // ========================================================
+    "ascensos_panel": {
+        module: "promotions",
+        name: "Publicar Panel de Solicitud de Ascensos",
+        description: "Comando /ascensos panel para desplegar el botón oficial de solicitud",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "ascensos_ventana": {
+        module: "promotions",
+        name: "Control de Ventana de Recepción",
+        description: "Comando /ascensos ventana para abrir o cerrar recepción tras ceremonia",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "ascensos_canal": {
+        module: "promotions",
+        name: "Configurar Canal de Despacho",
+        description: "Comando /ascensos canal para fijar el canal donde Alto Mando recibe solicitudes",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "ascensos_gestionar": {
+        module: "promotions",
+        name: "Aprobar o Rechazar Ascensos",
+        description: "Botones y controles para aplicar roles y resolver solicitudes de ascenso",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: true,
+        enabled: true
+    },
+    "ascensos_consultar": {
+        module: "promotions",
+        name: "Consultar Estado de Solicitud de Ascenso",
+        description: "Comando /ascensos consultar para revisar el trámite de ascenso",
+        category: CATEGORIES.CONSULTA,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
         enabled: true
     }
 };
