@@ -112,15 +112,6 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        const { permissionManager } = require("../../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "personal");
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para administrar personal.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
-
         const sub = interaction.options.getSubcommand();
 
         if (sub === "gestionar") {

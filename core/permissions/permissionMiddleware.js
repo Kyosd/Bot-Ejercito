@@ -107,7 +107,7 @@ module.exports = {
      */
     async executeCommand(bot, interaction, command) {
         const featureKey = resolveFeatureKey(interaction);
-        const context = {};
+        const context = { guild: interaction.guild };
 
         // Identificar si la consulta es sobre sí mismo (para expedientes o consultas)
         if (featureKey === "expediente" || featureKey === "horas" || featureKey === "horas_consultar") {
@@ -142,6 +142,7 @@ module.exports = {
      * Retorna true si está autorizado, o false y envía respuesta efímera si está denegado.
      */
     async guardInteraction(interaction, featureKey, context = {}) {
+        const fullContext = { guild: interaction.guild, ...context };
         const member = (interaction.member?.roles?.cache ? interaction.member : null) ||
             (interaction.guild ? await interaction.guild.members.fetch(interaction.user.id).catch(() => null) : null) ||
             interaction.member || interaction.user;
@@ -149,7 +150,7 @@ module.exports = {
         const decision = await permissionManager.checkPermission(
             member,
             featureKey,
-            context
+            fullContext
         );
 
         if (!decision.allowed) {

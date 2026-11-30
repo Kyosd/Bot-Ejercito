@@ -35,8 +35,9 @@ module.exports = {
                 .setDescription("Consulta los detalles de configuración de una funcionalidad")
                 .addStringOption(opt =>
                     opt.setName("funcionalidad")
-                        .setDescription("Clave de la funcionalidad (ej: arresto, abastecer, personal_baja)")
+                        .setDescription("Clave de la funcionalidad (ej: arresto, reclutamiento, sancionar)")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
         )
         .addSubcommand(sub =>
@@ -46,6 +47,7 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la función a evaluar")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
                 .addUserOption(opt =>
                     opt.setName("usuario")
@@ -69,6 +71,7 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la funcionalidad")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
                 .addRoleOption(opt =>
                     opt.setName("rol")
@@ -92,6 +95,7 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la funcionalidad")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
                 .addUserOption(opt =>
                     opt.setName("usuario")
@@ -106,6 +110,7 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la funcionalidad")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
                 .addStringOption(opt =>
                     opt.setName("categoria")
@@ -126,6 +131,7 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la funcionalidad")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
                 .addStringOption(opt =>
                     opt.setName("categoria")
@@ -151,8 +157,29 @@ module.exports = {
                     opt.setName("funcionalidad")
                         .setDescription("Clave de la funcionalidad a restablecer")
                         .setRequired(true)
+                        .setAutocomplete(true)
                 )
         ),
+
+    async autocomplete(bot, interaction) {
+        const focused = interaction.options.getFocused(true);
+        if (focused.name === "funcionalidad") {
+            const query = String(focused.value || "").toLowerCase().trim();
+            const all = permissionManager.getAllFeatures();
+            const filtered = all.filter(f =>
+                f.feature_key.toLowerCase().includes(query) ||
+                (f.name && f.name.toLowerCase().includes(query)) ||
+                (f.module_name && f.module_name.toLowerCase().includes(query))
+            ).slice(0, 25);
+
+            return interaction.respond(
+                filtered.map(f => ({
+                    name: `${f.feature_key} — ${f.name || f.feature_key}`.slice(0, 100),
+                    value: f.feature_key
+                }))
+            ).catch(() => null);
+        }
+    },
 
     async execute(bot, interaction) {
         // Doble validación de seguridad: solo administradores autorizados pueden usar /permisos

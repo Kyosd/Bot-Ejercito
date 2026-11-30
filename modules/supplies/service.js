@@ -53,6 +53,9 @@ module.exports = {
                     if (existingTarget.archived) {
                         await existingTarget.setArchived(false, "Reactivación de hilo de abastecimiento").catch(() => null);
                     }
+                    if (existingTarget.invitable) {
+                        await existingTarget.setInvitable(false).catch(() => null);
+                    }
                     await existingTarget.members.add(userId).catch(() => null);
                 }
                 return { thread: existingTarget, created: false, mode: existingRecord.mode || "thread" };
@@ -77,6 +80,27 @@ module.exports = {
         let target = null;
         let mode = "thread";
 
+        // Asegurar que @everyone no tenga ManageThreads en el canal padre
+        // para que nadie pueda ver los hilos privados de otros soldados
+        if (parentChannel.permissionOverwrites?.edit) {
+            try {
+                await parentChannel.permissionOverwrites.edit(guild.roles.everyone, {
+                    ManageThreads: false
+                }).catch(() => null);
+
+                if (bot.client?.user?.id) {
+                    await parentChannel.permissionOverwrites.edit(bot.client.user.id, {
+                        ViewChannel: true,
+                        SendMessages: true,
+                        ManageThreads: true,
+                        CreatePrivateThreads: true,
+                        SendMessagesInThreads: true,
+                        ReadMessageHistory: true
+                    }).catch(() => null);
+                }
+            } catch (_) {}
+        }
+
         // 1. Intentar crear Hilo Privado en el canal padre
         if (parentChannel.threads?.create) {
             try {
@@ -85,17 +109,28 @@ module.exports = {
                     type: ChannelType.PrivateThread,
                     invitable: false,
                     autoArchiveDuration: 10080, // 7 días
-                    reason: `Hilo personal de abastecimientos para ${userId}`
+                    reason: `Hilo estrictamente privado para ${userId}`
                 });
-                await target.members.add(userId).catch(() => null);
-                mode = "thread";
+
+                if (target) {
+                    mode = "thread";
+                    // Añadir exclusivamente al soldado verificado
+                    await target.members.add(userId).catch(() => null);
+
+                    // Añadir miembros del Alto Mando para supervisión institucional
+                    for (const gId of coreConfig.generals) {
+                        if (guild.members.cache.has(gId)) {
+                            await target.members.add(gId).catch(() => null);
+                        }
+                    }
+                }
             } catch (err) {
                 console.warn(`[supplies] No se pudo crear PrivateThread (${err.message}). Evaluando alternativa privada...`);
                 target = null;
             }
         }
 
-        // 2. Alternativa compatible si el servidor/canal no soporta hilos privados
+        // 2. Alternativa compatible si el servidor/canal no soporta hilos privados (canal con aislamiento estricto)
         if (!target && guild.channels?.create) {
             try {
                 const overwrites = [
@@ -123,6 +158,19 @@ module.exports = {
                     }
                 ];
 
+                // Denegar explícitamente a todos los roles no administrativos para evitar herencias de categoría
+                if (guild.roles?.cache) {
+                    for (const role of guild.roles.cache.values()) {
+                        if (role.id === guild.roles.everyone.id) continue;
+                        if (coreConfig.generals.includes(role.id)) continue;
+                        if (role.permissions.has(PermissionFlagsBits.Administrator)) continue;
+                        overwrites.push({
+                            id: role.id,
+                            deny: [PermissionFlagsBits.ViewChannel]
+                        });
+                    }
+                }
+
                 for (const gId of coreConfig.generals) {
                     if (guild.roles.cache.has(gId) || guild.members.cache.has(gId)) {
                         overwrites.push({
@@ -141,7 +189,7 @@ module.exports = {
                     type: ChannelType.GuildText,
                     parent: parentChannel.parentId || null,
                     permissionOverwrites: overwrites,
-                    reason: `Canal privado alternativo de abastecimientos para ${userId}`
+                    reason: `Canal privado alternativo exclusivo para ${userId}`
                 });
                 mode = "channel";
             } catch (err) {
@@ -171,10 +219,11 @@ module.exports = {
 
         const welcomeEmbed = new EmbedBuilder()
             .setColor(coreConfig.colors.embed)
-            .setTitle("📦 HILO PERSONAL DE ABASTECIMIENTOS")
+            .setTitle("🔒 HILO PERSONAL Y PRIVADO")
             .setDescription(
-                `Este espacio privado pertenece a <@${userId}>.\n` +
-                `Todos los abastecimientos registrados con \`/abastecer\` se publicarán automáticamente aquí para su seguimiento y auditoría por parte del Alto Mando.`
+                `Este espacio privado pertenece exclusivamente a <@${userId}>.\n\n` +
+                `• **Privacidad:** Espacio visible únicamente para ti y el Alto Mando.\n` +
+                `• **Uso:** Todos tus registros de \`/abastecer\` se publicarán automáticamente aquí para control y auditoría.`
             )
             .setFooter({ text: "Logística Militar • Ejército Nacional" })
             .setTimestamp(now);

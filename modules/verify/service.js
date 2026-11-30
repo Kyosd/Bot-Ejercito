@@ -490,7 +490,7 @@ module.exports = {
 
         if (supplyThreadInfo?.thread) {
             resultEmbed.addFields({
-                name: "Hilo personal de abastecimientos",
+                name: "🔒 Hilo privado personal",
                 value: `<#${supplyThreadInfo.thread.id}>`,
                 inline: false
             });
@@ -506,7 +506,7 @@ module.exports = {
             `<a:check:1563959567191244892> **Verificación completada.**\n` +
             `Tu identificación es: **${nick}**\n` +
             `Ya tienes acceso a los canales de la unidad.` +
-            (supplyThreadInfo?.thread ? `\n📦 Tu hilo personal de abastecimientos ha sido creado: <#${supplyThreadInfo.thread.id}>` : "")
+            (supplyThreadInfo?.thread ? `\n🔒 Tu hilo personal y privado ha sido creado: <#${supplyThreadInfo.thread.id}> (exclusivo para ti y el Alto Mando).` : "")
         ).catch(() => null);
     },
 

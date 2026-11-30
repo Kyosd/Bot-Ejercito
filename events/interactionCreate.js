@@ -6,6 +6,19 @@ module.exports = {
     name: "interactionCreate",
 
     async execute(bot, interaction) {
+        // Manejo de autocompletado para slash commands
+        if (interaction.isAutocomplete()) {
+            const command = bot.client.commands?.get(interaction.commandName);
+            if (command && typeof command.autocomplete === "function") {
+                try {
+                    await command.autocomplete(bot, interaction);
+                } catch (err) {
+                    console.error(`[autocomplete] Error en ${interaction.commandName}:`, err);
+                }
+            }
+            return;
+        }
+
         // Solo manejamos slash commands globales
         if (!interaction.isChatInputCommand()) return;
 

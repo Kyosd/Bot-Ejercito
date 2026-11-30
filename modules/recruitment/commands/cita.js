@@ -11,16 +11,20 @@ const config = require("../config");
 async function checkInstructorAuth(member) {
     if (!member) return false;
     if (coreConfig.isGeneral(member)) return true;
+    try {
+        const authManage = await permissionManager.canExecute(member, "recruitment_appointment_manage");
+        if (authManage.ok) return true;
+        const authCita = await permissionManager.canExecute(member, "cita");
+        if (authCita.ok) return true;
+        const authRecruit = await permissionManager.canExecute(member, "reclutamiento");
+        if (authRecruit.ok) return true;
+    } catch (_) {}
     if (Array.isArray(config.instructorRoles) && config.instructorRoles.length > 0) {
         const roleIds = member.roles?.cache
             ? Array.from(member.roles.cache.keys())
             : (Array.isArray(member.roles) ? member.roles : []);
         if (config.instructorRoles.some(r => roleIds.includes(r))) return true;
     }
-    try {
-        const auth = await permissionManager.canExecute(member, "recruitment_appointment_manage");
-        if (auth.ok) return true;
-    } catch (_) {}
     return false;
 }
 

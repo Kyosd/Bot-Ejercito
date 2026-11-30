@@ -21,8 +21,10 @@ const FEATURE_PARENT_MAP = {
     "reclutamiento_estado": "reclutamiento",
     "reclutamiento_cancelar": "reclutamiento",
     "reclutamiento_finalizar": "reclutamiento",
-    "recruitment_appointment_manage": "reclutamiento",
-    "cita_consultar": "reclutamiento",
+    "reclutamiento_canal_citas": "reclutamiento",
+    "recruitment_appointment_manage": "cita",
+    "cita_consultar": "cita",
+    "cita": "reclutamiento",
 
     // Sanciones
     "sancionar_roles": "sancionar",
@@ -46,9 +48,18 @@ const FEATURE_PARENT_MAP = {
     "horas_consultar": "horas",
 
     // Tickets
-    "ticketpanel": "panel",
-    "crearticketseccion": "panel",
-    "ticket_manage": "panel"
+    "ticket_manage": "ticket",
+    "ticket_user": "ticket",
+    "ticketpanel": "ticket",
+    "panel": "ticket",
+    "crearticketseccion": "ticket",
+
+    // Verificación
+    "verify_decision": "verificacionpanel",
+    "verify_request": "verificacionpanel",
+
+    // Abastecimientos
+    "abastecer_otro": "abastecer"
 };
 
 class PermissionManager {
@@ -242,9 +253,31 @@ class PermissionManager {
      * Retorna objeto con decisión detallada y justificación institucional.
      */
     async checkPermission(memberOrUser, featureKey, context = {}) {
-        const member = memberOrUser?.roles ? memberOrUser : null;
+        let member = memberOrUser?.roles ? memberOrUser : null;
         const user = memberOrUser?.user || (memberOrUser?.id ? memberOrUser : null);
         const userId = user?.id || member?.id;
+
+        // Extracción robusta de IDs de roles (compatible con GuildMember, APIGuildMember y cache)
+        let roleIds = [];
+        if (member?.roles?.cache) {
+            roleIds = Array.from(member.roles.cache.keys()).map(String);
+        } else if (Array.isArray(member?.roles)) {
+            roleIds = member.roles.map(r => String(r?.id || r));
+        } else if (Array.isArray(member?._roles)) {
+            roleIds = member._roles.map(String);
+        }
+
+        // Fallback: Si no hay roles en cache y hay guild disponible, obtenerlos en vivo de Discord
+        const guild = context.guild || member?.guild || memberOrUser?.guild;
+        if (roleIds.length === 0 && guild && userId) {
+            try {
+                const fetchedMember = await guild.members.fetch(userId).catch(() => null);
+                if (fetchedMember?.roles?.cache) {
+                    roleIds = Array.from(fetchedMember.roles.cache.keys()).map(String);
+                    member = fetchedMember;
+                }
+            } catch (_) {}
+        }
 
         const feature = this.getFeature(featureKey);
 
@@ -279,8 +312,8 @@ class PermissionManager {
                 category: feature.category,
                 featureKey,
                 featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional: this.hasInstitutionalRole(member)
+                requireInstitutional: false,
+                hasInstitutional: true
             };
         }
 
@@ -297,7 +330,7 @@ class PermissionManager {
                 category: feature.category,
                 featureKey,
                 featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
+                requireInstitutional: false,
                 hasInstitutional: true
             };
         }
@@ -312,7 +345,7 @@ class PermissionManager {
                 category: feature.category,
                 featureKey,
                 featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
+                requireInstitutional: false,
                 hasInstitutional: true
             };
         }
@@ -320,67 +353,86 @@ class PermissionManager {
         // ========================================================
         // REGLA 2: ACCESO POR ROLES AUTORIZADOS ESPECÍFICOS
         // ========================================================
-        const roleIds = member?.roles?.cache
-            ? Array.from(member.roles.cache.keys()).map(String)
-            : (Array.isArray(member?.roles) ? member.roles.map(r => String(r?.id || r)) : []);
-
-        if (member && Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
+        if (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
             const matchedRoleId = feature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
             if (matchedRoleId) {
-                const roleName = member.roles?.cache?.get?.(matchedRoleId)?.name || "Rol autorizado";
+                const roleName = member?.roles?.cache?.get?.(matchedRoleId)?.name || "Rol autorizado";
                 return {
                     allowed: true,
                     reason: `Autorizado mediante el rol configurado: '${roleName}'.`,
                     category: feature.category,
                     featureKey,
                     featureName: feature.name,
-                    requireInstitutional: feature.require_institutional_role,
+                    requireInstitutional: false,
                     hasInstitutional: true
                 };
             }
         }
 
         // ========================================================
-        // REGLA 3: HERENCIA JERÁRQUICA DE ROLES DESDE EL COMANDO PADRE
+        // REGLA 3: HERENCIA JERÁRQUICA DE ROLES DESDE LA CADENA DE COMANDO PADRE
         // ========================================================
-        const parentKey = FEATURE_PARENT_MAP[featureKey];
-        if (parentKey) {
-            const parentFeature = this.getFeature(parentKey);
-            if (parentFeature && Array.isArray(parentFeature.allowed_roles) && parentFeature.allowed_roles.length > 0) {
-                const matchedParentRoleId = parentFeature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
-                if (matchedParentRoleId) {
-                    const roleName = member?.roles?.cache?.get?.(matchedParentRoleId)?.name || "Rol autorizado";
+        let currentParentKey = FEATURE_PARENT_MAP[featureKey];
+        const visitedParents = new Set();
+
+        while (currentParentKey && !visitedParents.has(currentParentKey)) {
+            visitedParents.add(currentParentKey);
+            const parentFeature = this.getFeature(currentParentKey);
+
+            if (parentFeature) {
+                // Verificar roles en el comando padre/ancestro
+                if (Array.isArray(parentFeature.allowed_roles) && parentFeature.allowed_roles.length > 0) {
+                    const matchedParentRoleId = parentFeature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
+                    if (matchedParentRoleId) {
+                        const roleName = member?.roles?.cache?.get?.(matchedParentRoleId)?.name || "Rol autorizado";
+                        return {
+                            allowed: true,
+                            reason: `Autorizado mediante herencia del comando base '${parentFeature.name}' (Rol: '${roleName}').`,
+                            category: feature.category,
+                            featureKey,
+                            featureName: feature.name,
+                            requireInstitutional: false,
+                            hasInstitutional: true
+                        };
+                    }
+                }
+
+                // Verificar usuarios en el comando padre/ancestro
+                if (userId && Array.isArray(parentFeature.allowed_users) && parentFeature.allowed_users.includes(userId)) {
                     return {
                         allowed: true,
-                        reason: `Autorizado mediante herencia del comando principal '${parentFeature.name}' (Rol: '${roleName}').`,
+                        reason: `Autorizado por asignación en el comando base '${parentFeature.name}'.`,
                         category: feature.category,
                         featureKey,
                         featureName: feature.name,
-                        requireInstitutional: feature.require_institutional_role,
+                        requireInstitutional: false,
                         hasInstitutional: true
                     };
                 }
             }
 
-            // También comprobar si el usuario está autorizado en el padre
-            if (userId && Array.isArray(parentFeature?.allowed_users) && parentFeature.allowed_users.includes(userId)) {
-                return {
-                    allowed: true,
-                    reason: `Autorizado por asignación en el comando principal '${parentFeature.name}'.`,
-                    category: feature.category,
-                    featureKey,
-                    featureName: feature.name,
-                    requireInstitutional: feature.require_institutional_role,
-                    hasInstitutional: true
-                };
+            // Subir al siguiente nivel de jerarquía
+            currentParentKey = FEATURE_PARENT_MAP[currentParentKey];
+        }
+
+        // Determinar si la función o algún ancestro en su cadena tiene roles o usuarios configurados
+        let hasExplicitRules = (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) ||
+            (Array.isArray(feature.allowed_users) && feature.allowed_users.length > 0);
+
+        if (!hasExplicitRules) {
+            for (const pKey of visitedParents) {
+                const pFeat = this.getFeature(pKey);
+                if (pFeat) {
+                    if ((Array.isArray(pFeat.allowed_roles) && pFeat.allowed_roles.length > 0) ||
+                        (Array.isArray(pFeat.allowed_users) && pFeat.allowed_users.length > 0)) {
+                        hasExplicitRules = true;
+                        break;
+                    }
+                }
             }
         }
 
-        // Si la función (o su padre) tenía roles configurados expresamente pero el usuario no tiene ninguno de ellos
-        const hasExplicitRolesConfigured = (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) ||
-            (parentKey && Array.isArray(this.getFeature(parentKey)?.allowed_roles) && this.getFeature(parentKey).allowed_roles.length > 0);
-
-        if (hasExplicitRolesConfigured) {
+        if (hasExplicitRules) {
             return {
                 allowed: false,
                 reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,

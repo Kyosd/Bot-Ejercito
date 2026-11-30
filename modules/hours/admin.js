@@ -17,6 +17,7 @@ const config = require("./config");
 const coreConfig = require("../../core/config");
 const logs = require("./logs");
 const { rel, safeReply, toInt, minutesToHM } = require("./utils");
+const { permissionManager } = require("../../core/permissions");
 
 function isGeneral(memberOrUser) {
   if (typeof coreConfig.isGeneral === "function") {
@@ -38,23 +39,25 @@ async function refreshLive(bot) {
   } catch (_) {}
 }
 
-function generalGuard(interaction) {
-  if (!isGeneral(interaction.member ?? interaction.user)) {
-    return {
-      ok: false,
-      payload: { content: "<a:denegado:1565451290367107092> No tienes autorización del Alto Mando para ejecutar esta acción.", ephemeral: true }
-    };
+async function generalGuard(interaction) {
+  if (isGeneral(interaction.member ?? interaction.user)) {
+    return { ok: true };
   }
-  return { ok: true };
+  try {
+    const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "hours_admin");
+    if (auth.ok) return { ok: true };
+  } catch (_) {}
+  return {
+    ok: false,
+    payload: { content: "<a:denegado:1565451290367107092> No tienes autorización del Alto Mando para ejecutar esta acción.", ephemeral: true }
+  };
 }
 
 module.exports = {
   async openPanel(bot, interaction) {
-    if (!isGeneral(interaction.member ?? interaction.user)) {
-      return safeReply(interaction, {
-        content: "<a:denegado:1565451290367107092> No tienes autorización para acceder al Panel de Mando.",
-        ephemeral: true
-      });
+    const guard = await generalGuard(interaction);
+    if (!guard.ok) {
+      return safeReply(interaction, guard.payload);
     }
 
     const embed = new EmbedBuilder()

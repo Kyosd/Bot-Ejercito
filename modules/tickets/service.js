@@ -387,7 +387,10 @@ module.exports = {
     // RECLAMAR TICKET (CLAIM)
     // ============================================================
     async claimTicket(bot, interaction) {
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
         const isStaff = coreConfig.isGeneral(interaction.member) ||
+            auth.ok ||
             config.supportRoles.some(r => interaction.member?.roles?.cache?.has(r));
 
         if (!isStaff) {

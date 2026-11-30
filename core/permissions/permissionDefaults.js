@@ -190,6 +190,16 @@ const DEFAULT_PERMISSIONS = {
         require_institutional_role: false,
         enabled: true
     },
+    "personal_gestionar": {
+        module: "personnel",
+        name: "Panel de Gestión de Personal",
+        description: "Comando /personal gestionar para abrir la ficha de un militar",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
 
     // ========================================================
     // MÓDULO: SANCTIONS (Administrativo)
@@ -291,6 +301,16 @@ const DEFAULT_PERMISSIONS = {
         name: "Crear Sección de Tickets",
         description: "Comando /crearticketseccion para añadir secciones de atención",
         category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
+    "ticket": {
+        module: "tickets",
+        name: "Comando General de Tickets",
+        description: "Acceso al comando /ticket para gestionar, reclamar y administrar tickets",
+        category: CATEGORIES.OPERATIVO,
         allowed_roles: [],
         allowed_users: [],
         require_institutional_role: false,
@@ -408,6 +428,16 @@ const DEFAULT_PERMISSIONS = {
         module: "recruitment",
         name: "Finalizar Proceso de Reclutamiento",
         description: "Comando /reclutamiento finalizar para emitir dictamen (aprobado/rechazado)",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
+    "cita": {
+        module: "recruitment",
+        name: "Comando General de Citas",
+        description: "Acceso al comando /cita para consultar, listar y agendar citas militares",
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
