@@ -111,20 +111,6 @@ module.exports = {
                 return interaction.update(view);
             }
 
-            // ========================================================
-            // 5. ALTERNAR PERTENENCIA INSTITUCIONAL
-            // ========================================================
-            if (id.startsWith("PERM_TOGGLE_INST_") && interaction.isButton()) {
-                const featureKey = id.replace("PERM_TOGGLE_INST_", "");
-                const feature = permissionManager.getFeature(featureKey);
-                if (!feature) return interaction.reply({ content: "Funcionalidad no encontrada.", ephemeral: true });
-
-                const nextVal = !feature.require_institutional_role;
-                await permissionManager.setRequireInstitutional(featureKey, nextVal, interaction.user);
-
-                const view = ui.buildOverview(permissionManager, { module: feature.module_name }, featureKey);
-                return interaction.update(view);
-            }
 
             // ========================================================
             // 6. ALTERNAR ESTADO (HABILITADO / DESHABILITADO)

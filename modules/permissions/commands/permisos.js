@@ -139,11 +139,6 @@ module.exports = {
                         )
                 )
                 .addBooleanOption(opt =>
-                    opt.setName("requiere_institucional")
-                        .setDescription("¿Exigir rol @EjercitoNacional?")
-                        .setRequired(false)
-                )
-                .addBooleanOption(opt =>
                     opt.setName("habilitado")
                         .setDescription("¿Estado habilitado o deshabilitado?")
                         .setRequired(false)
@@ -326,16 +321,14 @@ module.exports = {
             }
 
             const cat = interaction.options.getString("categoria");
-            const reqInst = interaction.options.getBoolean("requiere_institucional");
             const enabled = interaction.options.getBoolean("habilitado");
 
             if (cat) await permissionManager.setCategory(key, cat, interaction.user);
-            if (reqInst !== null) await permissionManager.setRequireInstitutional(key, reqInst, interaction.user);
             if (enabled !== null) await permissionManager.setEnabled(key, enabled, interaction.user);
 
             const updated = permissionManager.getFeature(key);
             return interaction.reply({
-                content: `<a:check:1563959567191244892> **Configuración actualizada para \`${updated.name}\`:**\n• Categoría: **${updated.category}**\n• Requiere @EjercitoNacional: **${updated.require_institutional_role ? "SÍ" : "NO"}**\n• Estado: **${updated.enabled ? "HABILITADO" : "DESHABILITADO"}**`,
+                content: `<a:check:1563959567191244892> **Configuración actualizada para \`${updated.name}\`:**\n• Categoría: **${updated.category}**\n• Estado: **${updated.enabled ? "HABILITADO" : "DESHABILITADO"}**`,
                 ephemeral: true
             });
         }

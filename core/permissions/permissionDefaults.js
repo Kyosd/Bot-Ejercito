@@ -37,7 +37,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
-        require_institutional_role: true, // Requiere @EjercitoNacional
+        require_institutional_role: false, // Requiere @EjercitoNacional
         enabled: true
     },
 
@@ -51,7 +51,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "abastecer_otro": {
@@ -61,7 +61,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO, // Por defecto Mando; configurable a suboficiales o roles operativos desde Discord
         allowed_roles: [], // Configurable a roles operativos o Mando
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -75,7 +75,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "horas_consultar": {
@@ -95,7 +95,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "backup": {
@@ -119,7 +119,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [], // Abierto a todos los integrantes activos
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ausenciaspanel": {
@@ -129,7 +129,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -157,7 +157,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "personal_baja": {
@@ -167,7 +167,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "personal_veto": {
@@ -177,7 +177,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "personal_consultar": {
@@ -187,7 +187,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.CONSULTA,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -201,7 +201,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "sanctions_manage": {
@@ -211,7 +211,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "sancionar_roles": {
@@ -221,7 +221,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -235,7 +235,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -249,7 +249,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO, // Por defecto Mando; configurable
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "tactical_rsvp": {
@@ -259,7 +259,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -273,7 +273,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ticketpanel": {
@@ -283,7 +283,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "crearticketseccion": {
@@ -293,7 +293,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ticket_manage": {
@@ -303,7 +303,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.OPERATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ticket_user": {
@@ -337,7 +337,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "verify_request": {
@@ -361,7 +361,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "reclutamiento_iniciar": {
@@ -371,7 +371,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "reclutamiento_fase": {
@@ -381,7 +381,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "reclutamiento_estado": {
@@ -401,7 +401,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "reclutamiento_finalizar": {
@@ -411,7 +411,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "cita_consultar": {
@@ -431,7 +431,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO, // Alto Mando y roles de instructores autorizados
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
 
@@ -445,7 +445,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ascensos_panel": {
@@ -455,7 +455,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ascensos_ventana": {
@@ -465,7 +465,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ascensos_canal": {
@@ -475,7 +475,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ascensos_gestionar": {
@@ -485,7 +485,7 @@ const DEFAULT_PERMISSIONS = {
         category: CATEGORIES.ADMINISTRATIVO,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: true,
+        require_institutional_role: false,
         enabled: true
     },
     "ascensos_consultar": {

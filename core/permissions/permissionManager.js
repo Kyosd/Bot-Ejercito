@@ -222,58 +222,11 @@ class PermissionManager {
     }
 
     /**
-     * Determina si el miembro posee el rol institucional general @EjercitoNacional.
+     * Requisito de pertenencia institucional eliminado por directiva de mando.
+     * Retorna siempre true por compatibilidad para evitar bloqueos en llamadas legadas.
      */
     hasInstitutionalRole(member) {
-        if (!member) return false;
-
-        const roleIds = member.roles?.cache
-            ? Array.from(member.roles.cache.keys())
-            : (Array.isArray(member.roles) ? member.roles : []);
-
-        // 1. Por ID directo en coreConfig
-        if (coreConfig.roles?.ejercitoNacional && roleIds.includes(coreConfig.roles.ejercitoNacional)) {
-            return true;
-        }
-
-        // 2. Por IDs de roles verificados
-        if (Array.isArray(coreConfig.roles?.verifiedRoleIds) && coreConfig.roles.verifiedRoleIds.length > 0) {
-            const hasVerified = coreConfig.roles.verifiedRoleIds.some(rId => roleIds.includes(rId));
-            if (hasVerified) return true;
-        }
-
-        // 3. Por IDs de roles institucionales
-        if (Array.isArray(coreConfig.roles?.institutionalRoleIds) && coreConfig.roles.institutionalRoleIds.length > 0) {
-            const hasInst = coreConfig.roles.institutionalRoleIds.some(rId => roleIds.includes(rId));
-            if (hasInst) return true;
-        }
-
-        // 4. Por coincidencia exacta o parcial de nombre de rol (si roles.cache existe)
-        if (member.roles?.cache) {
-            const rolesArr = typeof member.roles.cache.some === "function"
-                ? member.roles.cache
-                : Array.from(member.roles.cache.values());
-
-            const found = rolesArr.some(r => {
-                const norm = normalizeText(r?.name || "").replace(/\s+/g, "");
-                return norm === "ejercitonacional" || norm.includes("ejercitonacional") || norm.includes("ejercito") || norm.includes("militar");
-            });
-            if (found) return true;
-        }
-
-        // 5. Fallback seguro: Si en el servidor no se ha configurado ningún ID de rol institucional en .env,
-        // no bloquear operativamente a los miembros.
-        const hasAnyConfigured = Boolean(
-            coreConfig.roles?.ejercitoNacional ||
-            (Array.isArray(coreConfig.roles?.verifiedRoleIds) && coreConfig.roles.verifiedRoleIds.length > 0) ||
-            (Array.isArray(coreConfig.roles?.institutionalRoleIds) && coreConfig.roles.institutionalRoleIds.length > 0)
-        );
-
-        if (!hasAnyConfigured) {
-            return true;
-        }
-
-        return false;
+        return true;
     }
 
     /**
@@ -433,26 +386,7 @@ class PermissionManager {
                 reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional: this.hasInstitutionalRole(member)
-            };
-        }
-
-        // ========================================================
-        // REGLA 4: REQUISITO DE PERTENENCIA INSTITUCIONAL (@EjercitoNacional)
-        // (Aplica cuando no hay roles explícitos que otorguen acceso directo)
-        // ========================================================
-        const hasInstitutional = this.hasInstitutionalRole(member);
-        if (feature.require_institutional_role && !hasInstitutional) {
-            return {
-                allowed: false,
-                reason: `Esta función requiere pertenencia activa al Ejército Nacional (rol @EjercitoNacional).`,
-                category: feature.category,
-                featureKey,
-                featureName: feature.name,
-                requireInstitutional: true,
-                hasInstitutional: false
+                featureName: feature.name
             };
         }
 
@@ -465,9 +399,7 @@ class PermissionManager {
                 reason: `Función operativa de acceso general autorizada.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
+                featureName: feature.name
             };
         }
 
@@ -477,9 +409,7 @@ class PermissionManager {
                 reason: context.isSelf ? `Consulta personal autorizada para el titular.` : `Consulta informativa institucional autorizada.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
+                featureName: feature.name
             };
         }
 
@@ -489,9 +419,7 @@ class PermissionManager {
                 reason: `Esta función administrativa está restringida exclusivamente al Alto Mando o roles autorizados mediante /permisos.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: feature.require_institutional_role,
-                hasInstitutional
+                featureName: feature.name
             };
         }
 
@@ -500,9 +428,7 @@ class PermissionManager {
             reason: `Función personalizada restringida sin asignación de roles activa.`,
             category: feature.category,
             featureKey,
-            featureName: feature.name,
-            requireInstitutional: feature.require_institutional_role,
-            hasInstitutional
+            featureName: feature.name
         };
     }
 
@@ -536,8 +462,6 @@ class PermissionManager {
             featureKey,
             featureName: feature?.name || featureKey,
             category: feature?.category || "DESCONOCIDO",
-            requireInstitutional: feature?.require_institutional_role || false,
-            hasInstitutional: res.hasInstitutional,
             rolesConfigured: rolesList,
             usersConfigured: usersList,
             enabled: feature?.enabled !== false

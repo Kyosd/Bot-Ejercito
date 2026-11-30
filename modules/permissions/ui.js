@@ -57,9 +57,6 @@ module.exports = {
         coreConfig.applyInstitutionThumbnail(embed);
 
         if (selectedFeature) {
-            const reqInst = selectedFeature.require_institutional_role
-                ? "✅ Sí (@EjercitoNacional)"
-                : "❌ No requerida";
             const statusTxt = selectedFeature.enabled
                 ? "🟢 HABILITADO"
                 : "🔴 DESHABILITADO";
@@ -72,7 +69,6 @@ module.exports = {
                         `• **Módulo:** \`${selectedFeature.module_name}\`\n` +
                         `• **Categoría:** \`${selectedFeature.category}\`\n` +
                         `• **Estado:** \`${statusTxt}\`\n` +
-                        `• **Pertenencia institucional:** ${reqInst}\n` +
                         `• **Descripción:** *${selectedFeature.description || "Sin descripción"}*`,
                     inline: false
                 },
@@ -157,11 +153,6 @@ module.exports = {
             components.push(
                 new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
-                        .setCustomId(`PERM_TOGGLE_INST_${selectedFeature.feature_key}`)
-                        .setLabel(selectedFeature.require_institutional_role ? "Institucional: SÍ" : "Institucional: NO")
-                        .setStyle(selectedFeature.require_institutional_role ? ButtonStyle.Success : ButtonStyle.Secondary)
-                        .setEmoji("🎖️"),
-                    new ButtonBuilder()
                         .setCustomId(`PERM_TOGGLE_ENABLED_${selectedFeature.feature_key}`)
                         .setLabel(selectedFeature.enabled ? "Habilitado" : "Deshabilitado")
                         .setStyle(selectedFeature.enabled ? ButtonStyle.Success : ButtonStyle.Danger),
@@ -188,7 +179,6 @@ module.exports = {
      * Construye un embed detallado para consultar los permisos de una funcionalidad específica.
      */
     buildFeatureDetail(feature) {
-        const reqInst = feature.require_institutional_role ? "✅ Requerido (@EjercitoNacional)" : "❌ No requerido";
         const statusTxt = feature.enabled ? "🟢 Habilitado" : "🔴 Deshabilitado";
 
         const embed = new EmbedBuilder()
@@ -200,7 +190,6 @@ module.exports = {
                 { name: "Módulo", value: `\`${feature.module_name}\``, inline: true },
                 { name: "Categoría", value: `\`${feature.category}\``, inline: true },
                 { name: "Estado de Acceso", value: statusTxt, inline: true },
-                { name: "Rol Institucional", value: reqInst, inline: true },
                 { name: "Última Modificación", value: feature.updated_at ? `<t:${Math.floor(feature.updated_at / 1000)}:R>` : "Por defecto", inline: true },
                 { name: "Roles Autorizados", value: formatRolesList(feature.allowed_roles), inline: false },
                 { name: "Usuarios Autorizados", value: formatUsersList(feature.allowed_users), inline: false }
@@ -227,8 +216,6 @@ module.exports = {
                 `**Dictamen del Sistema:**\n${explanation.reason}`
             )
             .addFields([
-                { name: "Pertenencia Institucional (@EjercitoNacional)", value: explanation.hasInstitutional ? "✅ Presente" : "❌ No posee el rol", inline: true },
-                { name: "Requisito Institucional Exigido", value: explanation.requireInstitutional ? "✅ Sí" : "❌ No", inline: true },
                 { name: "Estado de la Función", value: explanation.enabled ? "🟢 Habilitada" : "🔴 Deshabilitada", inline: true },
                 { name: "Roles Configurados", value: explanation.rolesConfigured, inline: false },
                 { name: "Usuarios Asignados", value: explanation.usersConfigured, inline: false }
