@@ -47,7 +47,7 @@ module.exports = {
 
         // Si se registra para otro soldado, verificar permiso específico configurable
         if (!isSelf) {
-            const authOther = await permissionManager.canExecute(interaction.member, "abastecer_otro");
+            const authOther = await permissionManager.canExecute(interaction.member, "abastecer_otro", { guild: interaction.guild });
             if (!authOther.ok) {
                 return interaction.reply({
                     content: `<:forbidden:1568246186702274733> No tienes autorización para registrar abastecimientos en nombre de otro efectivo.\n*Detalle:* ${authOther.reason}`,

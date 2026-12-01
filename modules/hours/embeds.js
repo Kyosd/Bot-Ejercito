@@ -20,7 +20,7 @@ module.exports = {
         { name: "Histórico", value: `**${total.text}**`, inline: true }
       )
       .setFooter({ text: config.system.footer })
-      .setTimestamp(startMs);
+      .setTimestamp(Number(startMs) || Date.now());
 
     return coreConfig.applyInstitutionThumbnail(embed);
   },
@@ -42,7 +42,7 @@ module.exports = {
         { name: "Histórico", value: `**${total.text}**`, inline: true }
       )
       .setFooter({ text: config.system.footer })
-      .setTimestamp(endMs);
+      .setTimestamp(Number(endMs) || Date.now());
 
     return coreConfig.applyInstitutionThumbnail(embed);
   }

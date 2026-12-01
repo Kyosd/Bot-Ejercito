@@ -151,7 +151,7 @@ module.exports = {
                 }
             )
             .setFooter({ text: "Sistema de Ascensos • Estado Mayor" })
-            .setTimestamp(request.created_at || Date.now());
+            .setTimestamp(Number(request.created_at) || Date.now());
 
         if (request.evidence) {
             embed.addFields({
@@ -173,7 +173,7 @@ module.exports = {
                 value: `• **Aprobado por:** ${request.reviewed_by_tag ? `@${request.reviewed_by_tag}` : `<@${request.reviewed_by}>`}\n` +
                     `• **Rol Asignado:** ${outcome?.newRoleName || (request.new_role_id ? `<@&${request.new_role_id}>` : request.claimed_rank)}\n` +
                     (outcome?.removedRoleName || request.removed_role_id ? `• **Rol Anterior Retirado:** ${outcome?.removedRoleName || `<@&${request.removed_role_id}>`}\n` : "") +
-                    `• **Fecha Resolución:** <t:${Math.floor((request.reviewed_at || Date.now()) / 1000)}:f>`,
+                    `• **Fecha Resolución:** <t:${Math.floor((Number(request.reviewed_at) || Date.now()) / 1000)}:f>`,
                 inline: false
             });
         } else if (outcome?.action === "RECHAZADO" || request.status === "RECHAZADO") {
@@ -181,7 +181,7 @@ module.exports = {
                 name: "❌ Resolución del Alto Mando",
                 value: `• **Rechazado por:** ${request.reviewed_by_tag ? `@${request.reviewed_by_tag}` : `<@${request.reviewed_by}>`}\n` +
                     `• **Motivo:** ${outcome?.reason || request.rejection_reason || "No especificado"}\n` +
-                    `• **Fecha Resolución:** <t:${Math.floor((request.reviewed_at || Date.now()) / 1000)}:f>`,
+                    `• **Fecha Resolución:** <t:${Math.floor((Number(request.reviewed_at) || Date.now()) / 1000)}:f>`,
                 inline: false
             });
         }

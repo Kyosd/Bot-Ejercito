@@ -92,6 +92,7 @@ const config = {
     },
 
     colors: {
+        primary: "#2d5a27",
         ui: "#2d5a27",
         embed: "#3b6b34",
         log: "#1f2a1a",

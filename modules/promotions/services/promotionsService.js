@@ -195,21 +195,26 @@ module.exports = {
         // Publicar en canal de despacho para Alto Mando
         const dispatchChannel = await this.getDispatchChannel(guild, bot);
         if (dispatchChannel) {
-            const embedsModule = require("../embeds");
-            const member = await guild?.members?.fetch?.(userId).catch(() => null);
-            const resolvedCurrentRank = member ? resolveMemberRank(member) : null;
+            try {
+                const embedsModule = require("../embeds");
+                const member = await guild?.members?.fetch?.(userId).catch(() => null);
+                const resolvedCurrentRank = member ? resolveMemberRank(member) : null;
 
-            const { embed, components } = embedsModule.buildDispatchEmbed(request, resolvedCurrentRank);
-            const msg = await dispatchChannel.send({ embeds: [embed], components });
+                const { embed, components } = embedsModule.buildDispatchEmbed(request, resolvedCurrentRank);
+                const msg = await dispatchChannel.send({ embeds: [embed], components });
 
-            await bot.db.run(`
-                UPDATE promotion_requests
-                SET dispatch_channel_id = ?, dispatch_message_id = ?
-                WHERE id = ?
-            `, [dispatchChannel.id, msg.id, requestId]);
+                await bot.db.run(`
+                    UPDATE promotion_requests
+                    SET dispatch_channel_id = ?, dispatch_message_id = ?
+                    WHERE id = ?
+                `, [dispatchChannel.id, msg.id, requestId]);
 
-            request.dispatch_channel_id = dispatchChannel.id;
-            request.dispatch_message_id = msg.id;
+                request.dispatch_channel_id = dispatchChannel.id;
+                request.dispatch_message_id = msg.id;
+            } catch (err) {
+                await bot.db.run("DELETE FROM promotion_requests WHERE id = ?", [requestId]).catch(() => null);
+                throw err;
+            }
         }
 
         return request;

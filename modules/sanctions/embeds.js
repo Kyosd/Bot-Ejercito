@@ -148,7 +148,7 @@ module.exports = {
     rolesConfigEmbed(roles, guild = null) {
         const resolveRole = (id) => {
             if (!id) return "`❌ No configurado`";
-            if (guild) {
+            if (guild?.roles?.cache) {
                 const r = guild.roles.cache.get(id);
                 if (r) return `<@&${id}> (\`${r.name}\`)`;
             }
@@ -156,7 +156,7 @@ module.exports = {
         };
 
         const embed = new EmbedBuilder()
-            .setColor(coreConfig.colors.primary)
+            .setColor(coreConfig.colors.primary || coreConfig.colors.ui || "#2d5a27")
             .setTitle("⚙️ Configuración de Roles Disciplinarios")
             .setDescription(
                 "A continuación se muestra el mapeo de roles asignados automáticamente por el sistema disciplinario:\n\n" +

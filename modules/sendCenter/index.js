@@ -20,7 +20,7 @@ async function canSend(member) {
 
     try {
         const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(member, "sendcenter");
+        const auth = await permissionManager.canExecute(member, "sendcenter", { guild: member.guild });
         if (auth.ok) return true;
     } catch (_) {}
 

@@ -44,7 +44,7 @@ async function generalGuard(interaction) {
     return { ok: true };
   }
   try {
-    const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "hours_admin");
+    const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "hours_admin", { guild: interaction.guild });
     if (auth.ok) return { ok: true };
   } catch (_) {}
   return {

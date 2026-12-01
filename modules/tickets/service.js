@@ -388,7 +388,7 @@ module.exports = {
     // ============================================================
     async claimTicket(bot, interaction) {
         const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
+        const auth = await permissionManager.canExecute(interaction.member, "ticket_manage", { guild: interaction.guild });
         const isStaff = coreConfig.isGeneral(interaction.member) ||
             auth.ok ||
             config.supportRoles.some(r => interaction.member?.roles?.cache?.has(r));

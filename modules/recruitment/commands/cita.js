@@ -1,7 +1,7 @@
 // modules/recruitment/commands/cita.js
 "use strict";
 
-const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require("discord.js");
+const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const embeds = require("../embeds");
 const appointmentService = require("../services/appointmentService");
 const { permissionManager } = require("../../../core/permissions");
@@ -12,11 +12,12 @@ async function checkInstructorAuth(member) {
     if (!member) return false;
     if (coreConfig.isGeneral(member)) return true;
     try {
-        const authManage = await permissionManager.canExecute(member, "recruitment_appointment_manage");
+        const ctx = { guild: member.guild };
+        const authManage = await permissionManager.canExecute(member, "recruitment_appointment_manage", ctx);
         if (authManage.ok) return true;
-        const authCita = await permissionManager.canExecute(member, "cita");
+        const authCita = await permissionManager.canExecute(member, "cita", ctx);
         if (authCita.ok) return true;
-        const authRecruit = await permissionManager.canExecute(member, "reclutamiento");
+        const authRecruit = await permissionManager.canExecute(member, "reclutamiento", ctx);
         if (authRecruit.ok) return true;
     } catch (_) {}
     if (Array.isArray(config.instructorRoles) && config.instructorRoles.length > 0) {
@@ -32,7 +33,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("cita")
         .setDescription("Gestión y consulta de citas institucionales de instrucción militar")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         // 1. CONSULTAR
         .addSubcommand(sub =>
             sub

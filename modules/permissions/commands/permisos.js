@@ -1,7 +1,7 @@
 // modules/permissions/commands/permisos.js
 "use strict";
 
-const { SlashCommandBuilder, PermissionFlagsBits } = require("discord.js");
+const { SlashCommandBuilder } = require("discord.js");
 const { permissionManager, CATEGORIES } = require("../../../core/permissions");
 const ui = require("../ui");
 
@@ -9,7 +9,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("permisos")
         .setDescription("Sistema centralizado de permisos y autorizaciones de Bot-Ejército")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         .addSubcommand(sub =>
             sub.setName("listar")
                 .setDescription("Despliega el panel interactivo y listado de permisos del bot")
@@ -17,6 +16,7 @@ module.exports = {
                     opt.setName("modulo")
                         .setDescription("Filtrar por módulo específico")
                         .setRequired(false)
+                        .setAutocomplete(true)
                 )
                 .addStringOption(opt =>
                     opt.setName("categoria")
@@ -151,6 +151,30 @@ module.exports = {
                 )
         )
         .addSubcommand(sub =>
+            sub.setName("modulo")
+                .setDescription("Agrega o quita un rol autorizado a todas las funciones de un módulo completo")
+                .addStringOption(opt =>
+                    opt.setName("accion")
+                        .setDescription("Acción a realizar")
+                        .setRequired(true)
+                        .addChoices(
+                            { name: "Agregar", value: "agregar" },
+                            { name: "Quitar", value: "quitar" }
+                        )
+                )
+                .addStringOption(opt =>
+                    opt.setName("modulo")
+                        .setDescription("Nombre del módulo (ej: recruitment, sanctions, promotions, personnel)")
+                        .setRequired(true)
+                        .setAutocomplete(true)
+                )
+                .addRoleOption(opt =>
+                    opt.setName("rol")
+                        .setDescription("Rol de Discord")
+                        .setRequired(true)
+                )
+        )
+        .addSubcommand(sub =>
             sub.setName("restablecer")
                 .setDescription("Restaura la configuración por defecto de una funcionalidad")
                 .addStringOption(opt =>
@@ -163,8 +187,9 @@ module.exports = {
 
     async autocomplete(bot, interaction) {
         const focused = interaction.options.getFocused(true);
+        const query = String(focused.value || "").toLowerCase().trim();
+
         if (focused.name === "funcionalidad") {
-            const query = String(focused.value || "").toLowerCase().trim();
             const all = permissionManager.getAllFeatures();
             const filtered = all.filter(f =>
                 f.feature_key.toLowerCase().includes(query) ||
@@ -179,11 +204,22 @@ module.exports = {
                 }))
             ).catch(() => null);
         }
+
+        if (focused.name === "modulo") {
+            const modules = permissionManager.getModules();
+            const filtered = modules.filter(m => m.toLowerCase().includes(query)).slice(0, 25);
+            return interaction.respond(
+                filtered.map(m => ({
+                    name: `Módulo: ${m.toUpperCase()}`,
+                    value: m
+                }))
+            ).catch(() => null);
+        }
     },
 
     async execute(bot, interaction) {
         // Doble validación de seguridad: solo administradores autorizados pueden usar /permisos
-        const auth = await permissionManager.canExecute(interaction.member, "permisos");
+        const auth = await permissionManager.canExecute(interaction.member, "permisos", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> **Acceso Denegado:** No tienes autorización para administrar los permisos del sistema.\n*Detalle:* ${auth.reason}`,
@@ -223,7 +259,7 @@ module.exports = {
                 });
             }
 
-            const embed = ui.buildFeatureDetail(feature);
+            const embed = ui.buildFeatureDetail(feature, permissionManager);
             return interaction.reply({ embeds: [embed], ephemeral: true });
         }
 
@@ -237,9 +273,33 @@ module.exports = {
             const targetMember = interaction.guild?.members.cache.get(targetUser.id)
                 || await interaction.guild?.members.fetch(targetUser.id).catch(() => null);
 
-            const explanation = await permissionManager.explainPermission(targetMember || targetUser, key);
+            const explanation = await permissionManager.explainPermission(targetMember || targetUser, key, { guild: interaction.guild });
             const embed = ui.buildTestResult(explanation, targetUser);
             return interaction.editReply({ embeds: [embed] });
+        }
+
+        // ----------------------------------------------------
+        // /permisos modulo
+        // ----------------------------------------------------
+        if (sub === "modulo") {
+            const accion = interaction.options.getString("accion");
+            const modulo = interaction.options.getString("modulo").trim().toLowerCase();
+            const role = interaction.options.getRole("rol");
+
+            const features = permissionManager.getFeaturesByModule(modulo);
+            if (!features.length) {
+                return interaction.reply({
+                    content: `<:forbidden:1568246186702274733> Módulo \`${modulo}\` no encontrado. Disponibles: \`${permissionManager.getModules().join(", ")}\`.`,
+                    ephemeral: true
+                });
+            }
+
+            await interaction.deferReply({ ephemeral: true });
+            const updated = await permissionManager.setModuleRole(modulo, accion, role.id, interaction.user);
+            const verb = accion === "agregar" ? "agregado a" : "retirado de";
+            return interaction.editReply({
+                content: `<a:check:1563959567191244892> **Permiso de módulo actualizado:** El rol ${role} fue ${verb} **${updated.length}** funcionalidades del módulo \`${modulo.toUpperCase()}\`.`
+            });
         }
 
         // ----------------------------------------------------

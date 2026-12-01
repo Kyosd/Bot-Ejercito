@@ -1,7 +1,7 @@
 // modules/recruitment/commands/reclutamiento.js
 "use strict";
 
-const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
+const { SlashCommandBuilder, ChannelType } = require("discord.js");
 const recruitmentService = require("../services/recruitmentService");
 const embeds = require("../embeds");
 
@@ -9,7 +9,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("reclutamiento")
         .setDescription("Gestión integral de procesos de reclutamiento institucional")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         // 1. INICIAR PROCESO
         .addSubcommand(sub =>
             sub

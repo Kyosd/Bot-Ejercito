@@ -13,6 +13,43 @@ function normalizeText(text) {
         .trim();
 }
 
+function normalizeIdList(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    for (const item of list) {
+        const val = String(item?.id || item || "").trim();
+        if (val) seen.add(val);
+    }
+    return Array.from(seen);
+}
+
+/**
+ * Extrae todos los IDs de roles de un GuildMember, APIGuildMember o estructura parcial.
+ */
+function extractMemberRoleIds(memberOrUser) {
+    if (!memberOrUser) return [];
+    const ids = new Set();
+
+    if (memberOrUser.roles?.cache) {
+        for (const rId of memberOrUser.roles.cache.keys()) {
+            if (rId) ids.add(String(rId).trim());
+        }
+    } else if (Array.isArray(memberOrUser.roles)) {
+        for (const r of memberOrUser.roles) {
+            const val = String(r?.id || r || "").trim();
+            if (val) ids.add(val);
+        }
+    }
+
+    if (Array.isArray(memberOrUser._roles)) {
+        for (const rId of memberOrUser._roles) {
+            if (rId) ids.add(String(rId).trim());
+        }
+    }
+
+    return Array.from(ids);
+}
+
 // Mapeo jerárquico de herencia de permisos (Funcionalidad hija -> Funcionalidad padre)
 const FEATURE_PARENT_MAP = {
     // Reclutamiento y Citas
@@ -156,12 +193,12 @@ class PermissionManager {
                 name: row.name,
                 description: row.description,
                 category: row.category,
-                allowed_roles: Array.isArray(allowedRoles) ? allowedRoles : [],
-                allowed_users: Array.isArray(allowedUsers) ? allowedUsers : [],
-                require_institutional_role: Boolean(row.require_institutional_role),
-                enabled: Boolean(row.enabled),
+                allowed_roles: normalizeIdList(allowedRoles),
+                allowed_users: normalizeIdList(allowedUsers),
+                require_institutional_role: false,
+                enabled: row.enabled !== 0 && row.enabled !== false,
                 updated_by: row.updated_by,
-                updated_at: Number(row.updated_at)
+                updated_at: Number(row.updated_at || 0)
             });
         }
     }
@@ -249,32 +286,56 @@ class PermissionManager {
     }
 
     /**
+     * Obtiene los roles y usuarios heredados desde la cadena de comandos padre.
+     */
+    getInheritedPermissions(featureKey) {
+        const roles = new Set();
+        const users = new Set();
+        const parentKeys = [];
+        let currentParentKey = FEATURE_PARENT_MAP[featureKey];
+        const visited = new Set([featureKey]);
+
+        while (currentParentKey && !visited.has(currentParentKey)) {
+            visited.add(currentParentKey);
+            parentKeys.push(currentParentKey);
+            const parentFeature = this.getFeature(currentParentKey);
+            if (parentFeature) {
+                for (const r of (parentFeature.allowed_roles || [])) roles.add(String(r).trim());
+                for (const u of (parentFeature.allowed_users || [])) users.add(String(u).trim());
+            }
+            currentParentKey = FEATURE_PARENT_MAP[currentParentKey];
+        }
+
+        return {
+            parentKeys,
+            inheritedRoles: Array.from(roles),
+            inheritedUsers: Array.from(users)
+        };
+    }
+
+    /**
      * Evaluación centralizada de permisos para un usuario o miembro de Discord.
      * Retorna objeto con decisión detallada y justificación institucional.
      */
     async checkPermission(memberOrUser, featureKey, context = {}) {
-        let member = memberOrUser?.roles ? memberOrUser : null;
+        let member = memberOrUser?.roles || memberOrUser?._roles ? memberOrUser : null;
         const user = memberOrUser?.user || (memberOrUser?.id ? memberOrUser : null);
-        const userId = user?.id || member?.id;
+        const userId = user?.id || member?.id ? String(user?.id || member?.id) : null;
 
-        // Extracción robusta de IDs de roles (compatible con GuildMember, APIGuildMember y cache)
-        let roleIds = [];
-        if (member?.roles?.cache) {
-            roleIds = Array.from(member.roles.cache.keys()).map(String);
-        } else if (Array.isArray(member?.roles)) {
-            roleIds = member.roles.map(r => String(r?.id || r));
-        } else if (Array.isArray(member?._roles)) {
-            roleIds = member._roles.map(String);
-        }
+        // Extracción robusta de IDs de roles (GuildMember, _roles, APIGuildMember)
+        let roleIds = extractMemberRoleIds(memberOrUser);
 
-        // Fallback: Si no hay roles en cache y hay guild disponible, obtenerlos en vivo de Discord
+        // Si el miembro es parcial o solo tiene @everyone (o no hay roles.cache), intentar refrescar desde Discord
         const guild = context.guild || member?.guild || memberOrUser?.guild;
-        if (roleIds.length === 0 && guild && userId) {
+        if (guild && userId && (member?.partial || !member?.roles?.cache || roleIds.length <= 1)) {
             try {
                 const fetchedMember = await guild.members.fetch(userId).catch(() => null);
-                if (fetchedMember?.roles?.cache) {
-                    roleIds = Array.from(fetchedMember.roles.cache.keys()).map(String);
+                if (fetchedMember) {
                     member = fetchedMember;
+                    const liveRoleIds = extractMemberRoleIds(fetchedMember);
+                    if (liveRoleIds.length > roleIds.length) {
+                        roleIds = liveRoleIds;
+                    }
                 }
             } catch (_) {}
         }
@@ -285,10 +346,9 @@ class PermissionManager {
         // POLÍTICA SEGURA ANTE FUNCIONALIDAD NO EXISTENTE
         // ========================================================
         if (!feature) {
-            // Comprobar si existe mapeo de herencia hacia el padre
             const parentKey = FEATURE_PARENT_MAP[featureKey];
             if (parentKey && this.getFeature(parentKey)) {
-                return this.checkPermission(memberOrUser, parentKey, context);
+                return this.checkPermission(member || memberOrUser, parentKey, context);
             }
 
             return {
@@ -296,9 +356,7 @@ class PermissionManager {
                 reason: `La funcionalidad '${featureKey}' no está registrada en el sistema de permisos (política segura: acceso denegado).`,
                 category: CATEGORIES.ADMINISTRATIVO,
                 featureKey,
-                featureName: featureKey,
-                requireInstitutional: false,
-                hasInstitutional: false
+                featureName: featureKey
             };
         }
 
@@ -311,17 +369,14 @@ class PermissionManager {
                 reason: `La función '${feature.name}' se encuentra temporalmente deshabilitada en el sistema.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: false,
-                hasInstitutional: true
+                featureName: feature.name
             };
         }
 
-        const isMaster = this.isMasterAdmin(memberOrUser);
+        const isMaster = this.isMasterAdmin(member || memberOrUser);
 
         // ========================================================
         // PRIVILEGIO MAESTRO DE ALTO MANDO / ADMINISTRACIÓN
-        // (Los administradores y generales tienen acceso universal)
         // ========================================================
         if (isMaster) {
             return {
@@ -329,9 +384,7 @@ class PermissionManager {
                 reason: `Acceso concedido por jerarquía de Alto Mando / Administración del servidor.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: false,
-                hasInstitutional: true
+                featureName: feature.name
             };
         }
 
@@ -344,98 +397,76 @@ class PermissionManager {
                 reason: `Autorizado individualmente por asignación directa de usuario.`,
                 category: feature.category,
                 featureKey,
-                featureName: feature.name,
-                requireInstitutional: false,
-                hasInstitutional: true
+                featureName: feature.name
             };
         }
 
         // ========================================================
-        // REGLA 2: ACCESO POR ROLES AUTORIZADOS ESPECÍFICOS
+        // REGLA 2: ACCESO POR ROLES AUTORIZADOS EN ESTA FUNCIONALIDAD
         // ========================================================
         if (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) {
             const matchedRoleId = feature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
             if (matchedRoleId) {
-                const roleName = member?.roles?.cache?.get?.(matchedRoleId)?.name || "Rol autorizado";
+                const roleName = member?.roles?.cache?.get?.(matchedRoleId)?.name || guild?.roles?.cache?.get?.(matchedRoleId)?.name || "Rol autorizado";
                 return {
                     allowed: true,
                     reason: `Autorizado mediante el rol configurado: '${roleName}'.`,
                     category: feature.category,
                     featureKey,
-                    featureName: feature.name,
-                    requireInstitutional: false,
-                    hasInstitutional: true
+                    featureName: feature.name
                 };
             }
         }
 
         // ========================================================
-        // REGLA 3: HERENCIA JERÁRQUICA DE ROLES DESDE LA CADENA DE COMANDO PADRE
+        // REGLA 3: HERENCIA JERÁRQUICA DESDE COMANDO PADRE / ANCESTROS
         // ========================================================
         let currentParentKey = FEATURE_PARENT_MAP[featureKey];
-        const visitedParents = new Set();
+        const visitedParents = new Set([featureKey]);
 
         while (currentParentKey && !visitedParents.has(currentParentKey)) {
             visitedParents.add(currentParentKey);
             const parentFeature = this.getFeature(currentParentKey);
 
             if (parentFeature) {
-                // Verificar roles en el comando padre/ancestro
                 if (Array.isArray(parentFeature.allowed_roles) && parentFeature.allowed_roles.length > 0) {
                     const matchedParentRoleId = parentFeature.allowed_roles.find(rId => roleIds.includes(String(rId).trim()));
                     if (matchedParentRoleId) {
-                        const roleName = member?.roles?.cache?.get?.(matchedParentRoleId)?.name || "Rol autorizado";
+                        const roleName = member?.roles?.cache?.get?.(matchedParentRoleId)?.name || guild?.roles?.cache?.get?.(matchedParentRoleId)?.name || "Rol autorizado";
                         return {
                             allowed: true,
                             reason: `Autorizado mediante herencia del comando base '${parentFeature.name}' (Rol: '${roleName}').`,
                             category: feature.category,
                             featureKey,
-                            featureName: feature.name,
-                            requireInstitutional: false,
-                            hasInstitutional: true
+                            featureName: feature.name
                         };
                     }
                 }
 
-                // Verificar usuarios en el comando padre/ancestro
                 if (userId && Array.isArray(parentFeature.allowed_users) && parentFeature.allowed_users.includes(userId)) {
                     return {
                         allowed: true,
                         reason: `Autorizado por asignación en el comando base '${parentFeature.name}'.`,
                         category: feature.category,
                         featureKey,
-                        featureName: feature.name,
-                        requireInstitutional: false,
-                        hasInstitutional: true
+                        featureName: feature.name
                     };
                 }
             }
 
-            // Subir al siguiente nivel de jerarquía
             currentParentKey = FEATURE_PARENT_MAP[currentParentKey];
         }
 
-        // Determinar si la función o algún ancestro en su cadena tiene roles o usuarios configurados
-        let hasExplicitRules = (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) ||
+        // ========================================================
+        // REGLA 4: RESTRICCIONES EXPLÍCITAS EN LA PROPIA FUNCIONALIDAD
+        // ========================================================
+        const hasDirectRules = (Array.isArray(feature.allowed_roles) && feature.allowed_roles.length > 0) ||
             (Array.isArray(feature.allowed_users) && feature.allowed_users.length > 0);
 
-        if (!hasExplicitRules) {
-            for (const pKey of visitedParents) {
-                const pFeat = this.getFeature(pKey);
-                if (pFeat) {
-                    if ((Array.isArray(pFeat.allowed_roles) && pFeat.allowed_roles.length > 0) ||
-                        (Array.isArray(pFeat.allowed_users) && pFeat.allowed_users.length > 0)) {
-                        hasExplicitRules = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (hasExplicitRules) {
+        if (hasDirectRules) {
             return {
                 allowed: false,
-                reason: `No posees ninguno de los roles autorizados para utilizar esta función (${feature.category}).`,
+                reason: `No posees ninguno de los roles autorizados para utilizar esta función (\`${featureKey}\`).`,
                 category: feature.category,
                 featureKey,
                 featureName: feature.name
@@ -443,7 +474,9 @@ class PermissionManager {
         }
 
         // ========================================================
-        // EVALUACIÓN SEGÚN CATEGORÍA CUANDO NO HAY ROLES EXPLÍCITOS
+        // REGLA 5: EVALUACIÓN POR CATEGORÍA (SIN REGLAS DIRECTAS)
+        // Las funciones OPERATIVO y CONSULTA son accesibles para todos si no tienen restricción directa,
+        // evitando bloqueos accidentales al restringir comandos administrativos del mismo módulo.
         // ========================================================
         if (feature.category === CATEGORIES.OPERATIVO) {
             return {
@@ -466,9 +499,10 @@ class PermissionManager {
         }
 
         if (feature.category === CATEGORIES.ADMINISTRATIVO) {
+            const parentHint = FEATURE_PARENT_MAP[featureKey] ? ` o \`${FEATURE_PARENT_MAP[featureKey]}\`` : "";
             return {
                 allowed: false,
-                reason: `Esta función administrativa está restringida exclusivamente al Alto Mando o roles autorizados mediante /permisos.`,
+                reason: `Esta función administrativa requiere autorización del Alto Mando o tener un rol asignado en \`${featureKey}\`${parentHint} mediante \`/permisos\`.`,
                 category: feature.category,
                 featureKey,
                 featureName: feature.name
@@ -477,7 +511,7 @@ class PermissionManager {
 
         return {
             allowed: false,
-            reason: `Función personalizada restringida sin asignación de roles activa.`,
+            reason: `Función personalizada restringida sin asignación de roles activa en \`${featureKey}\`.`,
             category: feature.category,
             featureKey,
             featureName: feature.name
@@ -498,10 +532,19 @@ class PermissionManager {
     async explainPermission(memberOrUser, featureKey, context = {}) {
         const res = await this.checkPermission(memberOrUser, featureKey, context);
         const feature = this.getFeature(featureKey);
+        const inherited = this.getInheritedPermissions(featureKey);
 
-        const rolesList = (feature?.allowed_roles || []).length > 0
-            ? feature.allowed_roles.map(r => `<@&${r}>`).join(", ")
-            : "*Abierto o por jerarquía administrativa*";
+        const ownRoles = (feature?.allowed_roles || []).map(r => `<@&${r}>`);
+        const inhRoles = inherited.inheritedRoles
+            .filter(r => !(feature?.allowed_roles || []).includes(r))
+            .map(r => `<@&${r}> *(heredado)*`);
+        const allRolesDisplay = [...ownRoles, ...inhRoles];
+
+        const rolesList = allRolesDisplay.length > 0
+            ? allRolesDisplay.join(", ")
+            : (feature?.category === CATEGORIES.OPERATIVO || feature?.category === CATEGORIES.CONSULTA
+                ? "*Acceso general abierto*"
+                : "*Solo Alto Mando (sin roles asignados)*");
 
         const usersList = (feature?.allowed_users || []).length > 0
             ? feature.allowed_users.map(u => `<@${u}>`).join(", ")
@@ -552,112 +595,102 @@ class PermissionManager {
         );
     }
 
-    async addRole(featureKey, roleId, actor) {
+    /**
+     * Persiste una actualización de configuración mediante UPSERT seguro (SQLite y PostgreSQL),
+     * actualiza la caché en memoria y registra la auditoría correspondiente.
+     */
+    async _persistFeature(featureKey, updates, actor, auditAction) {
         const feature = this.getFeature(featureKey);
         if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
 
         const oldConfig = { ...feature };
-        const roles = new Set(feature.allowed_roles || []);
-        roles.add(roleId);
-        const updatedRoles = Array.from(roles);
-
         const now = Date.now();
+        const actorId = actor?.id || (typeof actor === "string" ? actor : "ADMIN");
+
+        const nextFeature = {
+            ...feature,
+            ...updates,
+            allowed_roles: normalizeIdList(updates.allowed_roles ?? feature.allowed_roles),
+            allowed_users: normalizeIdList(updates.allowed_users ?? feature.allowed_users),
+            require_institutional_role: false,
+            updated_by: actorId,
+            updated_at: now
+        };
+
         await this.bot.db.run(
             `
-            UPDATE permissions_config
-            SET allowed_roles = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
+            INSERT INTO permissions_config (
+                feature_key, module_name, name, description, category,
+                allowed_roles, allowed_users, require_institutional_role,
+                enabled, updated_by, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+            ON CONFLICT(feature_key) DO UPDATE SET
+                category = excluded.category,
+                allowed_roles = excluded.allowed_roles,
+                allowed_users = excluded.allowed_users,
+                require_institutional_role = 0,
+                enabled = excluded.enabled,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at
             `,
-            [JSON.stringify(updatedRoles), actor?.id || "ADMIN", now, featureKey]
+            [
+                featureKey,
+                nextFeature.module_name,
+                nextFeature.name,
+                nextFeature.description || "",
+                nextFeature.category,
+                JSON.stringify(nextFeature.allowed_roles),
+                JSON.stringify(nextFeature.allowed_users),
+                nextFeature.enabled ? 1 : 0,
+                actorId,
+                now
+            ]
         );
 
-        feature.allowed_roles = updatedRoles;
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
+        this.cache.set(featureKey, nextFeature);
+        await this._recordAudit(auditAction, actor, featureKey, oldConfig, nextFeature);
+        return nextFeature;
+    }
 
-        await this._recordAudit("ROLE_ADD", actor, featureKey, oldConfig, feature);
-        return feature;
+    async setRoles(featureKey, roleIds, actor) {
+        return this._persistFeature(featureKey, { allowed_roles: normalizeIdList(roleIds) }, actor, "SET_ROLES");
+    }
+
+    async setUsers(featureKey, userIds, actor) {
+        return this._persistFeature(featureKey, { allowed_users: normalizeIdList(userIds) }, actor, "SET_USERS");
+    }
+
+    async addRole(featureKey, roleId, actor) {
+        const feature = this.getFeature(featureKey);
+        if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
+        const roles = new Set(feature.allowed_roles || []);
+        roles.add(String(roleId).trim());
+        return this._persistFeature(featureKey, { allowed_roles: Array.from(roles) }, actor, "ROLE_ADD");
     }
 
     async removeRole(featureKey, roleId, actor) {
         const feature = this.getFeature(featureKey);
         if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
-        const updatedRoles = (feature.allowed_roles || []).filter(id => id !== roleId);
-
-        const now = Date.now();
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET allowed_roles = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [JSON.stringify(updatedRoles), actor?.id || "ADMIN", now, featureKey]
-        );
-
-        feature.allowed_roles = updatedRoles;
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
-
-        await this._recordAudit("ROLE_REMOVE", actor, featureKey, oldConfig, feature);
-        return feature;
+        const targetId = String(roleId).trim();
+        const updatedRoles = (feature.allowed_roles || []).filter(id => String(id).trim() !== targetId);
+        return this._persistFeature(featureKey, { allowed_roles: updatedRoles }, actor, "ROLE_REMOVE");
     }
 
     async addUser(featureKey, userId, actor) {
         const feature = this.getFeature(featureKey);
         if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
         const users = new Set(feature.allowed_users || []);
-        users.add(userId);
-        const updatedUsers = Array.from(users);
-
-        const now = Date.now();
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET allowed_users = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [JSON.stringify(updatedUsers), actor?.id || "ADMIN", now, featureKey]
-        );
-
-        feature.allowed_users = updatedUsers;
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
-
-        await this._recordAudit("USER_ADD", actor, featureKey, oldConfig, feature);
-        return feature;
+        users.add(String(userId).trim());
+        return this._persistFeature(featureKey, { allowed_users: Array.from(users) }, actor, "USER_ADD");
     }
 
     async removeUser(featureKey, userId, actor) {
         const feature = this.getFeature(featureKey);
         if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
-        const updatedUsers = (feature.allowed_users || []).filter(id => id !== userId);
-
-        const now = Date.now();
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET allowed_users = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [JSON.stringify(updatedUsers), actor?.id || "ADMIN", now, featureKey]
-        );
-
-        feature.allowed_users = updatedUsers;
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
-
-        await this._recordAudit("USER_REMOVE", actor, featureKey, oldConfig, feature);
-        return feature;
+        const targetId = String(userId).trim();
+        const updatedUsers = (feature.allowed_users || []).filter(id => String(id).trim() !== targetId);
+        return this._persistFeature(featureKey, { allowed_users: updatedUsers }, actor, "USER_REMOVE");
     }
 
     async setCategory(featureKey, newCategory, actor) {
@@ -665,127 +698,59 @@ class PermissionManager {
         if (!valid.includes(newCategory)) {
             throw new Error(`Categoría inválida: ${newCategory}. Opciones válidas: ${valid.join(", ")}`);
         }
-
-        const feature = this.getFeature(featureKey);
-        if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
-        const now = Date.now();
-
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET category = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [newCategory, actor?.id || "ADMIN", now, featureKey]
-        );
-
-        feature.category = newCategory;
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
-
-        await this._recordAudit("CATEGORY_CHANGE", actor, featureKey, oldConfig, feature);
-        return feature;
+        return this._persistFeature(featureKey, { category: newCategory }, actor, "CATEGORY_CHANGE");
     }
 
     async setRequireInstitutional(featureKey, requireBool, actor) {
-        const feature = this.getFeature(featureKey);
-        if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
-        const now = Date.now();
-        const val = requireBool ? 1 : 0;
-
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET require_institutional_role = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [val, actor?.id || "ADMIN", now, featureKey]
-        );
-
-        feature.require_institutional_role = Boolean(requireBool);
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
-
-        await this._recordAudit("REQUIRE_INSTITUTIONAL_CHANGE", actor, featureKey, oldConfig, feature);
-        return feature;
+        return this._persistFeature(featureKey, { require_institutional_role: false }, actor, "REQUIRE_INSTITUTIONAL_CHANGE");
     }
 
     async setEnabled(featureKey, enabledBool, actor) {
-        const feature = this.getFeature(featureKey);
-        if (!feature) throw new Error(`Funcionalidad no encontrada: ${featureKey}`);
-
-        const oldConfig = { ...feature };
-        const now = Date.now();
-        const val = enabledBool ? 1 : 0;
-
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET enabled = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [val, actor?.id || "ADMIN", now, featureKey]
+        return this._persistFeature(
+            featureKey,
+            { enabled: Boolean(enabledBool) },
+            actor,
+            enabledBool ? "FEATURE_ENABLE" : "FEATURE_DISABLE"
         );
+    }
 
-        feature.enabled = Boolean(enabledBool);
-        feature.updated_by = actor?.id || "ADMIN";
-        feature.updated_at = now;
-        this.cache.set(featureKey, feature);
+    /**
+     * Asigna o retira un rol en las funcionalidades restringidas (Administrativas/Personalizadas) de un módulo.
+     * No restringe funciones abiertas (OPERATIVO/CONSULTA) al agregar, para evitar bloquear a la tropa.
+     */
+    async setModuleRole(moduleName, action, roleId, actor) {
+        const features = this.getFeaturesByModule(moduleName);
+        if (!features.length) throw new Error(`Módulo no encontrado: ${moduleName}`);
 
-        await this._recordAudit(enabledBool ? "FEATURE_ENABLE" : "FEATURE_DISABLE", actor, featureKey, oldConfig, feature);
-        return feature;
+        const results = [];
+        for (const f of features) {
+            if (action === "agregar") {
+                const isRestricted = f.category === CATEGORIES.ADMINISTRATIVO || f.category === CATEGORIES.PERSONALIZADO || (f.allowed_roles && f.allowed_roles.length > 0);
+                if (!isRestricted) continue;
+                results.push(await this.addRole(f.feature_key, roleId, actor));
+            } else {
+                if ((f.allowed_roles || []).includes(String(roleId).trim())) {
+                    results.push(await this.removeRole(f.feature_key, roleId, actor));
+                }
+            }
+        }
+        return results;
     }
 
     async resetFeature(featureKey, actor) {
         const def = DEFAULT_PERMISSIONS[featureKey];
         if (!def) throw new Error(`No existe configuración por defecto para: ${featureKey}`);
-
-        const oldConfig = { ...this.getFeature(featureKey) };
-        const now = Date.now();
-
-        await this.bot.db.run(
-            `
-            UPDATE permissions_config
-            SET category = ?, allowed_roles = ?, allowed_users = ?,
-                require_institutional_role = ?, enabled = ?, updated_by = ?, updated_at = ?
-            WHERE feature_key = ?
-            `,
-            [
-                def.category,
-                JSON.stringify(def.allowed_roles || []),
-                JSON.stringify(def.allowed_users || []),
-                def.require_institutional_role ? 1 : 0,
-                def.enabled ? 1 : 0,
-                actor?.id || "ADMIN",
-                now,
-                featureKey
-            ]
+        return this._persistFeature(
+            featureKey,
+            {
+                category: def.category,
+                allowed_roles: [...(def.allowed_roles || [])],
+                allowed_users: [...(def.allowed_users || [])],
+                enabled: def.enabled !== false
+            },
+            actor,
+            "RESET"
         );
-
-        const updated = {
-            id: oldConfig?.id,
-            feature_key: featureKey,
-            module_name: def.module,
-            name: def.name,
-            description: def.description,
-            category: def.category,
-            allowed_roles: [...(def.allowed_roles || [])],
-            allowed_users: [...(def.allowed_users || [])],
-            require_institutional_role: def.require_institutional_role,
-            enabled: def.enabled,
-            updated_by: actor?.id || "ADMIN",
-            updated_at: now
-        };
-
-        this.cache.set(featureKey, updated);
-        await this._recordAudit("RESET", actor, featureKey, oldConfig, updated);
-        return updated;
     }
 
     async resetModule(moduleName, actor) {

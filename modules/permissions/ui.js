@@ -14,9 +14,18 @@ const {
 const coreConfig = require("../../core/config");
 const { CATEGORIES } = require("../../core/permissions/permissionDefaults");
 
-function formatRolesList(roles) {
-    if (!roles || roles.length === 0) return "*Ninguno asignado*";
-    return roles.map(id => `<@&${id}>`).join(", ");
+function isSnowflake(id) {
+    return /^\d{17,20}$/.test(String(id || "").trim());
+}
+
+function formatRolesList(roles, inheritedRoles = []) {
+    const own = (roles || []).map(id => `<@&${id}>`);
+    const inh = (inheritedRoles || [])
+        .filter(id => !(roles || []).includes(id))
+        .map(id => `<@&${id}> *(heredado)*`);
+    const combined = [...own, ...inh];
+    if (combined.length === 0) return "*Ninguno asignado*";
+    return combined.join(", ");
 }
 
 function formatUsersList(users) {
@@ -26,32 +35,49 @@ function formatUsersList(users) {
 
 module.exports = {
     /**
-     * Vista general con lista de funcionalidades y controles interactivos.
+     * Vista general con lista de funcionalidades paginada y controles interactivos.
      */
-    buildOverview(permissionManager, filters = {}, selectedFeatureKey = null) {
+    buildOverview(permissionManager, filters = {}, selectedFeatureKey = null, page = 0) {
         let features = permissionManager.getAllFeatures();
+        const modFilter = filters.module || "ALL";
+        const catFilter = filters.category || "ALL";
 
-        if (filters.module && filters.module !== "ALL") {
-            features = features.filter(f => f.module_name.toLowerCase() === filters.module.toLowerCase());
+        if (modFilter !== "ALL") {
+            features = features.filter(f => f.module_name.toLowerCase() === modFilter.toLowerCase());
         }
 
-        if (filters.category && filters.category !== "ALL") {
-            features = features.filter(f => f.category === filters.category);
+        if (catFilter !== "ALL") {
+            features = features.filter(f => f.category === catFilter);
         }
+
+        const pageSize = 25;
+        const totalPages = Math.max(1, Math.ceil(features.length / pageSize));
+        let safePage = Math.max(0, Math.min(Number(page) || 0, totalPages - 1));
+
+        // Si hay una funcionalidad seleccionada y no se forzó página, ubicar su página automáticamente
+        if (selectedFeatureKey && filters._keepPage !== true) {
+            const idx = features.findIndex(f => f.feature_key === selectedFeatureKey);
+            if (idx !== -1) {
+                safePage = Math.floor(idx / pageSize);
+            }
+        }
+
+        const pageFeatures = features.slice(safePage * pageSize, (safePage + 1) * pageSize);
 
         const selectedFeature = selectedFeatureKey
             ? permissionManager.getFeature(selectedFeatureKey)
-            : (features[0] || null);
+            : (pageFeatures[0] || features[0] || null);
 
         const embed = new EmbedBuilder()
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
             .setTitle("🛡️ SISTEMA CENTRALIZADO DE PERMISOS — EJÉRCITO NACIONAL")
             .setDescription(
                 "Administración integral de roles y accesos por comando y funcionalidad.\n" +
-                "Utiliza los selectores nativos para filtrar, inspeccionar y modificar permisos en tiempo real.\n\n" +
-                `**Funcionalidades registradas:** \`${features.length}\` | **Filtro Módulo:** \`${filters.module || "TODOS"}\` | **Filtro Categoría:** \`${filters.category || "TODAS"}\``
+                "Selecciona un módulo o navega entre páginas para editar cualquier permiso.\n" +
+                "💡 *Tip:* Asignar un rol a un comando principal (ej: `reclutamiento`, `sancionar`, `personal`, `ascensos`) autoriza automáticamente todos sus subcomandos.\n\n" +
+                `**Funcionalidades:** \`${features.length}\` (Pág. \`${safePage + 1}/${totalPages}\`) | **Módulo:** \`${modFilter === "ALL" ? "TODOS" : modFilter.toUpperCase()}\``
             )
-            .setFooter({ text: "Panel de Autorizaciones • Selecciona una funcionalidad para editarla" })
+            .setFooter({ text: "Panel de Autorizaciones • Usa /permisos modulo para autorizar un módulo completo" })
             .setTimestamp();
 
         coreConfig.applyInstitutionThumbnail(embed);
@@ -60,6 +86,9 @@ module.exports = {
             const statusTxt = selectedFeature.enabled
                 ? "🟢 HABILITADO"
                 : "🔴 DESHABILITADO";
+            const inherited = permissionManager.getInheritedPermissions
+                ? permissionManager.getInheritedPermissions(selectedFeature.feature_key)
+                : { inheritedRoles: [], parentKeys: [] };
 
             embed.addFields([
                 {
@@ -68,13 +97,14 @@ module.exports = {
                         `• **Clave interna:** \`${selectedFeature.feature_key}\`\n` +
                         `• **Módulo:** \`${selectedFeature.module_name}\`\n` +
                         `• **Categoría:** \`${selectedFeature.category}\`\n` +
-                        `• **Estado:** \`${statusTxt}\`\n` +
-                        `• **Descripción:** *${selectedFeature.description || "Sin descripción"}*`,
+                        `• **Estado:** \`${statusTxt}\`` +
+                        (inherited.parentKeys?.length ? `\n• **Hereda de:** \`${inherited.parentKeys.join(" ➔ ")}\`` : "") +
+                        `\n• **Descripción:** *${selectedFeature.description || "Sin descripción"}*`,
                     inline: false
                 },
                 {
                     name: "👥 Roles Autorizados",
-                    value: formatRolesList(selectedFeature.allowed_roles),
+                    value: formatRolesList(selectedFeature.allowed_roles, inherited.inheritedRoles),
                     inline: true
                 },
                 {
@@ -90,11 +120,11 @@ module.exports = {
         // Row 1: Selector de Módulo
         const modules = permissionManager.getModules();
         const moduleOptions = [
-            { label: "Todos los módulos", value: "ALL", default: !filters.module || filters.module === "ALL" },
+            { label: "Todos los módulos", value: "ALL", default: modFilter === "ALL" },
             ...modules.map(m => ({
                 label: `Módulo: ${m.toUpperCase()}`,
                 value: m,
-                default: filters.module?.toLowerCase() === m.toLowerCase()
+                default: modFilter.toLowerCase() === m.toLowerCase()
             }))
         ].slice(0, 25);
 
@@ -107,9 +137,9 @@ module.exports = {
             )
         );
 
-        // Row 2: Selector de Funcionalidad
-        if (features.length > 0) {
-            const featureOptions = features.slice(0, 25).map(f => ({
+        // Row 2: Selector de Funcionalidad (paginado de 25 en 25)
+        if (pageFeatures.length > 0) {
+            const featureOptions = pageFeatures.map(f => ({
                 label: `${f.name}`.slice(0, 100),
                 description: `[${f.category}] ${f.feature_key}`.slice(0, 100),
                 value: f.feature_key,
@@ -120,56 +150,79 @@ module.exports = {
                 new ActionRowBuilder().addComponents(
                     new StringSelectMenuBuilder()
                         .setCustomId("PERM_SELECT_FEATURE")
-                        .setPlaceholder("Selecciona una funcionalidad para gestionar...")
+                        .setPlaceholder(`Selecciona funcionalidad (Pág. ${safePage + 1}/${totalPages})...`)
                         .addOptions(featureOptions)
                 )
             );
         }
 
-        // Row 3: Selector de Roles Autorizados para la funcionalidad seleccionada
+        // Row 3 & 4: Selectores de Roles y Usuarios con valores actuales preseleccionados
         if (selectedFeature) {
-            components.push(
-                new ActionRowBuilder().addComponents(
-                    new RoleSelectMenuBuilder()
-                        .setCustomId(`PERM_SET_ROLES_${selectedFeature.feature_key}`)
-                        .setPlaceholder("Asignar roles autorizados a esta funcionalidad...")
-                        .setMinValues(0)
-                        .setMaxValues(10)
-                )
-            );
+            const roleMenu = new RoleSelectMenuBuilder()
+                .setCustomId(`PERM_SET_ROLES_${selectedFeature.feature_key}`)
+                .setPlaceholder("Asignar roles autorizados a esta funcionalidad...")
+                .setMinValues(0)
+                .setMaxValues(10);
 
-            // Row 4: Selector de Usuarios Autorizados (asignación directa)
-            components.push(
-                new ActionRowBuilder().addComponents(
-                    new UserSelectMenuBuilder()
-                        .setCustomId(`PERM_SET_USERS_${selectedFeature.feature_key}`)
-                        .setPlaceholder("Asignar usuarios específicos autorizados...")
-                        .setMinValues(0)
-                        .setMaxValues(10)
-                )
-            );
+            const defaultRoles = (selectedFeature.allowed_roles || []).filter(isSnowflake).slice(0, 25);
+            if (defaultRoles.length > 0) {
+                roleMenu.setDefaultRoles(defaultRoles);
+            }
 
-            // Row 5: Botones de control rápido
-            components.push(
-                new ActionRowBuilder().addComponents(
+            components.push(new ActionRowBuilder().addComponents(roleMenu));
+
+            const userMenu = new UserSelectMenuBuilder()
+                .setCustomId(`PERM_SET_USERS_${selectedFeature.feature_key}`)
+                .setPlaceholder("Asignar usuarios específicos autorizados...")
+                .setMinValues(0)
+                .setMaxValues(10);
+
+            const defaultUsers = (selectedFeature.allowed_users || []).filter(isSnowflake).slice(0, 25);
+            if (defaultUsers.length > 0) {
+                userMenu.setDefaultUsers(defaultUsers);
+            }
+
+            components.push(new ActionRowBuilder().addComponents(userMenu));
+
+            // Row 5: Botones de control rápido + paginación si aplica
+            const controlButtons = [
+                new ButtonBuilder()
+                    .setCustomId(`PERM_TOGGLE_ENABLED_${selectedFeature.feature_key}`)
+                    .setLabel(selectedFeature.enabled ? "Habilitado" : "Deshabilitado")
+                    .setStyle(selectedFeature.enabled ? ButtonStyle.Success : ButtonStyle.Danger),
+                new ButtonBuilder()
+                    .setCustomId(`PERM_CYCLE_CAT_${selectedFeature.feature_key}`)
+                    .setLabel(`Cat: ${selectedFeature.category}`)
+                    .setStyle(ButtonStyle.Primary),
+                new ButtonBuilder()
+                    .setCustomId(`PERM_RESET_${selectedFeature.feature_key}`)
+                    .setLabel("Restablecer")
+                    .setStyle(ButtonStyle.Danger)
+            ];
+
+            if (totalPages > 1) {
+                controlButtons.push(
                     new ButtonBuilder()
-                        .setCustomId(`PERM_TOGGLE_ENABLED_${selectedFeature.feature_key}`)
-                        .setLabel(selectedFeature.enabled ? "Habilitado" : "Deshabilitado")
-                        .setStyle(selectedFeature.enabled ? ButtonStyle.Success : ButtonStyle.Danger),
+                        .setCustomId(`PERM_PAGE_${modFilter}_${Math.max(0, safePage - 1)}`)
+                        .setLabel("⬅️")
+                        .setStyle(ButtonStyle.Secondary)
+                        .setDisabled(safePage === 0),
                     new ButtonBuilder()
-                        .setCustomId(`PERM_CYCLE_CAT_${selectedFeature.feature_key}`)
-                        .setLabel(`Categoría: ${selectedFeature.category}`)
-                        .setStyle(ButtonStyle.Primary),
-                    new ButtonBuilder()
-                        .setCustomId(`PERM_RESET_${selectedFeature.feature_key}`)
-                        .setLabel("Restablecer")
-                        .setStyle(ButtonStyle.Danger),
+                        .setCustomId(`PERM_PAGE_${modFilter}_${Math.min(totalPages - 1, safePage + 1)}`)
+                        .setLabel("➡️")
+                        .setStyle(ButtonStyle.Secondary)
+                        .setDisabled(safePage >= totalPages - 1)
+                );
+            } else {
+                controlButtons.push(
                     new ButtonBuilder()
                         .setCustomId(`PERM_REFRESH_${selectedFeature.feature_key}`)
                         .setLabel("Refrescar")
                         .setStyle(ButtonStyle.Secondary)
-                )
-            );
+                );
+            }
+
+            components.push(new ActionRowBuilder().addComponents(controlButtons));
         }
 
         return { embeds: [embed], components };
@@ -178,8 +231,11 @@ module.exports = {
     /**
      * Construye un embed detallado para consultar los permisos de una funcionalidad específica.
      */
-    buildFeatureDetail(feature) {
+    buildFeatureDetail(feature, permissionManager = null) {
         const statusTxt = feature.enabled ? "🟢 Habilitado" : "🔴 Deshabilitado";
+        const inherited = permissionManager?.getInheritedPermissions
+            ? permissionManager.getInheritedPermissions(feature.feature_key)
+            : { inheritedRoles: [] };
 
         const embed = new EmbedBuilder()
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
@@ -191,7 +247,7 @@ module.exports = {
                 { name: "Categoría", value: `\`${feature.category}\``, inline: true },
                 { name: "Estado de Acceso", value: statusTxt, inline: true },
                 { name: "Última Modificación", value: feature.updated_at ? `<t:${Math.floor(feature.updated_at / 1000)}:R>` : "Por defecto", inline: true },
-                { name: "Roles Autorizados", value: formatRolesList(feature.allowed_roles), inline: false },
+                { name: "Roles Autorizados", value: formatRolesList(feature.allowed_roles, inherited.inheritedRoles), inline: false },
                 { name: "Usuarios Autorizados", value: formatUsersList(feature.allowed_users), inline: false }
             ])
             .setFooter({ text: "Comando General • Control de Permisos" })

@@ -23,7 +23,7 @@ module.exports = {
         if (!id.startsWith("PERM_")) return;
 
         // Comprobación de seguridad en cada interacción del panel
-        const auth = await permissionManager.canExecute(interaction.member, "permisos");
+        const auth = await permissionManager.canExecute(interaction.member, "permisos", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> No tienes autorización para interactuar con el panel de permisos.`,
@@ -37,7 +37,19 @@ module.exports = {
             // ========================================================
             if (id === "PERM_FILTER_MODULE" && interaction.isStringSelectMenu()) {
                 const selectedMod = interaction.values[0] || "ALL";
-                const view = ui.buildOverview(permissionManager, { module: selectedMod, category: "ALL" });
+                const view = ui.buildOverview(permissionManager, { module: selectedMod, category: "ALL" }, null, 0);
+                return interaction.update(view);
+            }
+
+            // ========================================================
+            // 1.1 PAGINACIÓN DE FUNCIONALIDADES
+            // ========================================================
+            if (id.startsWith("PERM_PAGE_") && interaction.isButton()) {
+                const rest = id.replace("PERM_PAGE_", "");
+                const lastUnderscore = rest.lastIndexOf("_");
+                const modFilter = lastUnderscore !== -1 ? rest.slice(0, lastUnderscore) : "ALL";
+                const page = lastUnderscore !== -1 ? Number(rest.slice(lastUnderscore + 1)) : 0;
+                const view = ui.buildOverview(permissionManager, { module: modFilter, category: "ALL", _keepPage: true }, null, page);
                 return interaction.update(view);
             }
 
@@ -52,62 +64,26 @@ module.exports = {
             }
 
             // ========================================================
-            // 3. ASIGNAR ROLES AUTORIZADOS
+            // 3. ASIGNAR ROLES AUTORIZADOS (UPSERT SEGURO)
             // ========================================================
             if (id.startsWith("PERM_SET_ROLES_") && interaction.isRoleSelectMenu()) {
                 const featureKey = id.replace("PERM_SET_ROLES_", "");
-                const newRoleIds = interaction.values; // Array de IDs de roles seleccionados
-                const feature = permissionManager.getFeature(featureKey);
-                if (!feature) return interaction.reply({ content: "Funcionalidad no encontrada.", ephemeral: true });
+                const newRoleIds = interaction.values || [];
+                const updated = await permissionManager.setRoles(featureKey, newRoleIds, interaction.user);
 
-                const oldConfig = { ...feature };
-                const now = Date.now();
-                await bot.db.run(
-                    `
-                    UPDATE permissions_config
-                    SET allowed_roles = ?, updated_by = ?, updated_at = ?
-                    WHERE feature_key = ?
-                    `,
-                    [JSON.stringify(newRoleIds), interaction.user.id, now, featureKey]
-                );
-
-                feature.allowed_roles = newRoleIds;
-                feature.updated_by = interaction.user.id;
-                feature.updated_at = now;
-                permissionManager.cache.set(featureKey, feature);
-                await permissionManager._recordAudit("SET_ROLES", interaction.user, featureKey, oldConfig, feature);
-
-                const view = ui.buildOverview(permissionManager, { module: feature.module_name }, featureKey);
+                const view = ui.buildOverview(permissionManager, { module: updated.module_name }, featureKey);
                 return interaction.update(view);
             }
 
             // ========================================================
-            // 4. ASIGNAR USUARIOS AUTORIZADOS
+            // 4. ASIGNAR USUARIOS AUTORIZADOS (UPSERT SEGURO)
             // ========================================================
             if (id.startsWith("PERM_SET_USERS_") && interaction.isUserSelectMenu()) {
                 const featureKey = id.replace("PERM_SET_USERS_", "");
-                const newUserIds = interaction.values;
-                const feature = permissionManager.getFeature(featureKey);
-                if (!feature) return interaction.reply({ content: "Funcionalidad no encontrada.", ephemeral: true });
+                const newUserIds = interaction.values || [];
+                const updated = await permissionManager.setUsers(featureKey, newUserIds, interaction.user);
 
-                const oldConfig = { ...feature };
-                const now = Date.now();
-                await bot.db.run(
-                    `
-                    UPDATE permissions_config
-                    SET allowed_users = ?, updated_by = ?, updated_at = ?
-                    WHERE feature_key = ?
-                    `,
-                    [JSON.stringify(newUserIds), interaction.user.id, now, featureKey]
-                );
-
-                feature.allowed_users = newUserIds;
-                feature.updated_by = interaction.user.id;
-                feature.updated_at = now;
-                permissionManager.cache.set(featureKey, feature);
-                await permissionManager._recordAudit("SET_USERS", interaction.user, featureKey, oldConfig, feature);
-
-                const view = ui.buildOverview(permissionManager, { module: feature.module_name }, featureKey);
+                const view = ui.buildOverview(permissionManager, { module: updated.module_name }, featureKey);
                 return interaction.update(view);
             }
 

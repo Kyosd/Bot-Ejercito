@@ -60,6 +60,11 @@ module.exports = {
                     Routes.applicationGuildCommands(config.clientId, config.guildId),
                     { body }
                 );
+                // Limpiar posibles comandos globales obsoletos para evitar duplicados o permisos antiguos cacheados en Discord
+                await rest.put(
+                    Routes.applicationCommands(config.clientId),
+                    { body: [] }
+                ).catch(() => null);
                 console.log(`[SLASH] ${body.length} comandos de servidor registrados correctamente.`);
             } else {
                 await rest.put(

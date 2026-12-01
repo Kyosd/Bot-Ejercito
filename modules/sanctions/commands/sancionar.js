@@ -5,8 +5,7 @@ const {
     SlashCommandBuilder,
     ActionRowBuilder,
     ButtonBuilder,
-    StringSelectMenuBuilder,
-    PermissionFlagsBits
+    StringSelectMenuBuilder
 } = require("discord.js");
 
 const service = require("../service");
@@ -19,7 +18,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("sancionar")
         .setDescription("Régimen disciplinario militar institucional (Llamados de atención, multas y advertencias)")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         // 1. SUBCOMANDO: APLICAR MEDIDA DISCIPLINARIA (4 NIVELES)
         .addSubcommand(sub =>
             sub
@@ -127,7 +125,7 @@ module.exports = {
         // 1. SUBCOMANDO: ROLES
         // ============================================================
         if (subcmd === "roles") {
-            const auth = await permissionManager.canExecute(generalMember, "sancionar_roles");
+            const auth = await permissionManager.canExecute(generalMember, "sancionar_roles", { guild: interaction.guild });
             if (!auth.ok && !coreConfig.isGeneral(generalMember)) {
                 return interaction.reply({
                     content: `<:forbidden:1568246186702274733> No dispones de autorización administrativa para configurar los roles disciplinarios.\n*Detalle:* ${auth.reason}`,
@@ -168,7 +166,7 @@ module.exports = {
         // 2. SUBCOMANDO: APLICAR MEDIDA DISCIPLINARIA
         // ============================================================
         if (subcmd === "aplicar") {
-            const auth = await permissionManager.canExecute(generalMember, "sancionar");
+            const auth = await permissionManager.canExecute(generalMember, "sancionar", { guild: interaction.guild });
             if (!auth.ok && !coreConfig.isGeneral(generalMember)) {
                 return interaction.reply({
                     content: `<a:warning:1565451290367107092> No tienes rango o autorización para usar el sistema disciplinario.\n*Detalle:* ${auth.reason}`,

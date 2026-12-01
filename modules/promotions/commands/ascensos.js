@@ -1,7 +1,7 @@
 // modules/promotions/commands/ascensos.js
 "use strict";
 
-const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, EmbedBuilder } = require("discord.js");
+const { SlashCommandBuilder, ChannelType, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
 const { permissionManager } = require("../../../core/permissions");
 const promotionsService = require("../services/promotionsService");
@@ -11,7 +11,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("ascensos")
         .setDescription("Gestión institucional de ascensos militares y acreditación post-ceremonia")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         // 1. PUBLICAR PANEL PÚBLICO
         .addSubcommand(sub =>
             sub
@@ -82,7 +81,7 @@ module.exports = {
             // 1. SUBCOMANDO: PANEL
             // ========================================================
             if (subcmd === "panel") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_panel");
+                const auth = await permissionManager.canExecute(interaction.member, "ascensos_panel", { guild: interaction.guild });
                 if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
                     return await interaction.reply({
                         content: "<:forbidden:1568246186702274733> No dispones de los permisos administrativos necesarios para desplegar el panel de ascensos.",
@@ -114,7 +113,7 @@ module.exports = {
             // 2. SUBCOMANDO: VENTANA
             // ========================================================
             if (subcmd === "ventana") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_ventana");
+                const auth = await permissionManager.canExecute(interaction.member, "ascensos_ventana", { guild: interaction.guild });
                 if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
                     return await interaction.reply({
                         content: "<:forbidden:1568246186702274733> No dispones de los permisos del Alto Mando para modificar la ventana de ascensos.",
@@ -144,7 +143,7 @@ module.exports = {
             // 3. SUBCOMANDO: CANAL
             // ========================================================
             if (subcmd === "canal") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_canal");
+                const auth = await permissionManager.canExecute(interaction.member, "ascensos_canal", { guild: interaction.guild });
                 if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
                     return await interaction.reply({
                         content: "<:forbidden:1568246186702274733> No dispones de autorización para vincular canales de despacho militar.",

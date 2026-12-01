@@ -228,7 +228,7 @@ module.exports = {
     // ============================================================
     async openDenyModal(bot, interaction) {
         const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
@@ -272,7 +272,7 @@ module.exports = {
     // ============================================================
     async submitDeny(bot, interaction) {
         const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
@@ -368,7 +368,7 @@ module.exports = {
     // ============================================================
     async handleDecision(bot, interaction, approved) {
         const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision");
+        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,

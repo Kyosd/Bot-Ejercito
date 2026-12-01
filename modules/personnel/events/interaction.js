@@ -27,7 +27,7 @@ module.exports = {
 
         // Validación estricta de permisos en TODAS las interacciones del módulo
         const { permissionManager } = require("../../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "personal");
+        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "personal", { guild: interaction.guild });
         if (!auth.ok) {
             return interaction.reply({
                 content: `<:forbidden:1568246186702274733> No tienes autorización para operar el sistema de personal.\n*Detalle:* ${auth.reason}`,

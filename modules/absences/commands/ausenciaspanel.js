@@ -1,7 +1,7 @@
 // modules/absences/commands/ausenciaspanel.js
 "use strict";
 
-const { SlashCommandBuilder, ChannelType, PermissionFlagsBits } = require("discord.js");
+const { SlashCommandBuilder, ChannelType } = require("discord.js");
 const { permissionManager } = require("../../../core/permissions");
 const ui = require("../ui");
 
@@ -9,7 +9,6 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("ausenciaspanel")
         .setDescription("Despliega el panel interactivo de ausencias e inactividades militares")
-        .setDefaultMemberPermissions(PermissionFlagsBits.SendMessages)
         .addChannelOption(opt =>
             opt.setName("canal")
                 .setDescription("Canal de destino (por defecto el canal actual)")
