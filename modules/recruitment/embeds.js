@@ -6,25 +6,28 @@ const config = require("./config");
 
 module.exports = {
     /**
-     * Embed de inicio del proceso de reclutamiento en el ticket del aspirante
+     * Embed de inicio del proceso de reclutamiento en el ticket del aspirante (Fase 1 tomada del ticket)
      */
-    processStartedEmbed(process, applicant) {
+    processStartedEmbed(process, applicant, ticketAnswers = []) {
+        const answersInfo = ticketAnswers.length > 0
+            ? `Se vincularon **${ticketAnswers.length}** respuesta(s) de tu formulario inicial de apertura del ticket.`
+            : "Tu formulario inicial de apertura del ticket ha quedado registrado como **Fase 1**.";
+
         return new EmbedBuilder()
             .setColor(config.colors.primary)
-            .setTitle("<:check:1563959567191244892> PROCESO DE RECLUTAMIENTO INSTITUCIONAL INICIADO")
+            .setTitle("<:check:1563959567191244892> EXPEDIENTE DE RECLUTAMIENTO INICIADO — FASE 1 VALIDADA")
             .setDescription(
-                `Bienvenido al proceso de selección del **Ejército Nacional**, <@${applicant.id}>.\n\n` +
-                "El proceso consta de **3 fases obligatorias de evaluación** administradas mediante formularios y citas de instrucción militar directa.\n\n" +
-                "**Instrucciones generales:**\n" +
-                "• Este canal de atención será tu expediente único durante todas las fases.\n" +
-                "• Responde con seriedad y honestidad a cada cuestionario.\n" +
-                "• Tras completar cada fase, el cuerpo de instructores revisará tus respuestas y asignará tu cita correspondiente.\n" +
-                "• Haz clic en el botón inferior para abrir el **Formulario de la Fase 1**."
+                `Bienvenido al seguimiento oficial de reclutamiento del **Ejército Nacional**, <@${applicant.id}>.\n\n` +
+                `${answersInfo}\n\n` +
+                "**Flujo de evaluación:**\n" +
+                "• **Fase 1:** Formulario de ingreso recibido al abrir este ticket (✅ Registrada).\n" +
+                "• **Fase 2:** Revisión y pase oficial anunciado en este canal.\n" +
+                "• **Fase 3:** Pase oficial a Fase 3 y **agendamiento de tu cita de instrucción**."
             )
             .addFields(
                 { name: "👤 Aspirante", value: `<@${applicant.id}> (${applicant.tag || applicant.username})`, inline: true },
-                { name: "🆔 ID Militar / Discord", value: `\`${applicant.id}\``, inline: true },
-                { name: "📋 Estado Actual", value: "`FASE 1 - PENDIENTE`", inline: true }
+                { name: "🆔 ID Discord", value: `\`${applicant.id}\``, inline: true },
+                { name: "📋 Estado Actual", value: "`FASE 1 COMPLETADA (TICKET)`", inline: true }
             )
             .setThumbnail(config.shieldUrl)
             .setFooter({ text: `Expediente de Reclutamiento #${process.id} • Ejército Nacional`, iconURL: config.shieldUrl })
@@ -32,7 +35,7 @@ module.exports = {
     },
 
     /**
-     * Botón para abrir el formulario de una fase específica
+     * Botón para abrir el formulario de una fase específica (solo compatibilidad)
      */
     buildPhaseButton(phase, processId) {
         return new ActionRowBuilder().addComponents(
@@ -45,20 +48,41 @@ module.exports = {
     },
 
     /**
-     * Embed publicado en el ticket cuando se habilita una nueva fase (Fase 2 o 3)
+     * Embed publicado en el ticket cuando el aspirante pasa a Fase 2 o Fase 3
      */
-    phaseReadyEmbed(process, phase, applicant) {
+    phaseReadyEmbed(process, phase, applicant, actorMember = null, submissionId = null) {
+        if (phase === 2) {
+            return new EmbedBuilder()
+                .setColor(config.colors.success)
+                .setTitle("🎖️ AVANCE OFICIAL — FASE 2 DE RECLUTAMIENTO")
+                .setDescription(
+                    `¡Felicitaciones <@${applicant.id}>!\n\n` +
+                    "Has **pasado satisfactoriamente a la Fase 2** de nuestro proceso de reclutamiento.\n" +
+                    "Permanece atento a las indicaciones del cuerpo de instructores en este ticket para tu evaluación hacia la Fase 3 y programación de cita."
+                )
+                .addFields(
+                    { name: "📈 Fase Alcanzada", value: "**Fase 2 de 3**", inline: true },
+                    { name: "✅ Estado", value: "`APROBADO A FASE 2`", inline: true },
+                    ...(actorMember ? [{ name: "👨‍🏫 Autorizado por", value: `<@${actorMember.id}>`, inline: true }] : [])
+                )
+                .setThumbnail(config.shieldUrl)
+                .setFooter({ text: `Expediente #${process.id} • Ejército Nacional`, iconURL: config.shieldUrl })
+                .setTimestamp();
+        }
+
         return new EmbedBuilder()
-            .setColor(config.colors.primary)
-            .setTitle(`🎖️ HABILITACIÓN OFICIAL — FASE ${phase} DE RECLUTAMIENTO`)
+            .setColor(config.colors.info)
+            .setTitle("🎖️ AVANCE OFICIAL — FASE 3 Y GENERACIÓN DE CITA")
             .setDescription(
-                `Atención <@${applicant.id}>:\n\n` +
-                `El personal instructor ha autorizado tu avance a la **Fase ${phase}** de selección.\n` +
-                "Presiona el botón inferior para desplegar el formulario correspondiente. Dispones de tiempo suficiente para redactar tus respuestas con detalle."
+                `¡Felicitaciones <@${applicant.id}>!\n\n` +
+                "Has **pasado satisfactoriamente a la Fase 3** del proceso de reclutamiento.\n" +
+                "Tu solicitud para **agendar la cita de instrucción** ha sido enviada automáticamente al canal de instructores (`gestion-de-citas`). En breve recibirás aquí la fecha, hora y lugar de tu cita."
             )
             .addFields(
-                { name: "📋 Fase Activa", value: `**Fase ${phase} de 3**`, inline: true },
-                { name: "⏱️ Estado", value: `\`FASE ${phase} PENDIENTE\``, inline: true }
+                { name: "📈 Fase Alcanzada", value: "**Fase 3 de 3**", inline: true },
+                { name: "📅 Estado de Cita", value: "`PENDIENTE DE AGENDAR`", inline: true },
+                ...(submissionId ? [{ name: "🆔 Solicitud de Cita", value: `\`#${submissionId}\``, inline: true }] : []),
+                ...(actorMember ? [{ name: "👨‍🏫 Autorizado por", value: `<@${actorMember.id}>`, inline: true }] : [])
             )
             .setThumbnail(config.shieldUrl)
             .setFooter({ text: `Expediente #${process.id} • Ejército Nacional`, iconURL: config.shieldUrl })
@@ -108,13 +132,13 @@ module.exports = {
             .setColor(embedColor)
             .setTitle(`📋 SOLICITUD DE CITA — FASE ${submission.phase} (SOL-#${submission.id})`)
             .setDescription(
-                `Solicitud generada para el aspirante <@${applicant.id}> tras completar el cuestionario de la **Fase ${submission.phase}**.`
+                `Solicitud generada para el aspirante <@${applicant.id}> tras pasar a la **Fase ${submission.phase}** (incluye datos del formulario inicial del ticket).`
             )
             .addFields(
                 { name: "👤 Aspirante", value: `<@${applicant.id}> (\`${applicant.id}\`)`, inline: true },
                 { name: "🎫 Ticket de Atención", value: `<#${process.channel_id}>`, inline: true },
                 { name: "🎖️ Fase Evaluada", value: `**Fase ${submission.phase}**`, inline: true },
-                { name: "📅 Fecha de Entrega", value: `<t:${Math.floor(submission.submitted_at / 1000)}:f>`, inline: true },
+                { name: "📅 Fecha de Solicitud", value: `<t:${Math.floor(Number(submission.submitted_at) / 1000)}:f>`, inline: true },
                 { name: "🏷️ Estado de Solicitud", value: `\`${submission.status.replace(/_/g, " ")}\``, inline: true }
             );
 
@@ -154,7 +178,7 @@ module.exports = {
         // Historial de cambios si los hay
         if (logs.length > 0) {
             const historyText = logs.map(l => {
-                const dateStr = `<t:${Math.floor(l.created_at / 1000)}:R>`;
+                const dateStr = `<t:${Math.floor(Number(l.created_at) / 1000)}:R>`;
                 if (l.action === "ASSIGNED") {
                     return `• ${dateStr} — Cita asignada por <@${l.performed_by}> (${l.new_date} a las ${l.new_time})`;
                 } else if (l.action === "POSTPONED") {
@@ -302,17 +326,27 @@ module.exports = {
                 { name: "👤 Aspirante", value: `<@${process.applicant_id}> (\`${process.applicant_id}\`)`, inline: true },
                 { name: "🎫 Ticket Asignado", value: `<#${process.channel_id}>`, inline: true },
                 { name: "🏷️ Estado General", value: `\`${process.status.replace(/_/g, " ")}\``, inline: true },
-                { name: "📈 Fase Actual", value: `**Fase ${process.current_phase || 0} de 3**`, inline: true },
-                { name: "📅 Apertura", value: `<t:${Math.floor(process.created_at / 1000)}:d>`, inline: true }
+                { name: "📈 Fase Actual", value: `**Fase ${process.current_phase || 1} de 3**`, inline: true },
+                { name: "📅 Apertura", value: `<t:${Math.floor(Number(process.created_at) / 1000)}:d>`, inline: true }
             );
 
         // Fases
+        const currentPhase = Number(process.current_phase || 1);
         const phasesStatus = [1, 2, 3].map(phaseNum => {
             const sub = submissions.find(s => s.phase === phaseNum);
-            if (!sub) return `• **Fase ${phaseNum}:** \`NO INICIADA\``;
-            const appt = appointments.find(a => a.submission_id === sub.id);
-            const apptStatus = appt ? `(Cita: \`${appt.status.replace(/_/g, " ")}\` - ${appt.appointment_date} ${appt.appointment_time})` : `(\`${sub.status.replace(/_/g, " ")}\`)`;
-            return `• **Fase ${phaseNum}:** \`COMPLETADA\` ${apptStatus}`;
+            if (phaseNum === 1) {
+                return `• **Fase 1 (Formulario Ticket):** \`COMPLETADA\``;
+            }
+            if (phaseNum === 2) {
+                const reached2 = currentPhase >= 2 || Boolean(sub);
+                return `• **Fase 2 (Pase Intermedio):** \`${reached2 ? "APROBADA" : "PENDIENTE"}\``;
+            }
+            if (!sub && currentPhase < 3) return `• **Fase 3 (Cita):** \`PENDIENTE\``;
+            const appt = sub ? appointments.find(a => a.submission_id === sub.id) : null;
+            const apptStatus = appt
+                ? `(Cita: \`${appt.status.replace(/_/g, " ")}\` - ${appt.appointment_date} ${appt.appointment_time})`
+                : (sub ? `(\`${sub.status.replace(/_/g, " ")}\`)` : "`PENDIENTE DE ASIGNACIÓN`");
+            return `• **Fase 3 (Cita):** \`APROBADA\` ${apptStatus}`;
         }).join("\n");
 
         embed.addFields({ name: "📊 Desglose de Fases", value: phasesStatus, inline: false });

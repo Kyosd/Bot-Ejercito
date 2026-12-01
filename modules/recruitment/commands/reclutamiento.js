@@ -9,14 +9,14 @@ module.exports = {
     data: new SlashCommandBuilder()
         .setName("reclutamiento")
         .setDescription("Gestión integral de procesos de reclutamiento institucional")
-        // 1. INICIAR PROCESO
+        // 1. INICIAR PROCESO (Registra el ticket y toma el formulario inicial como Fase 1)
         .addSubcommand(sub =>
             sub
                 .setName("iniciar")
-                .setDescription("Inicia el proceso de selección y la Fase 1 en un ticket")
+                .setDescription("Vincula el ticket actual (Fase 1 ya respondida al abrir ticket) sin pedir otro formulario")
                 .addUserOption(opt =>
                     opt.setName("aspirante")
-                        .setDescription("Aspirante que iniciará el proceso (opcional si estás en su ticket)")
+                        .setDescription("Aspirante del proceso (opcional si estás en su ticket)")
                         .setRequired(false)
                 )
                 .addChannelOption(opt =>
@@ -26,23 +26,23 @@ module.exports = {
                         .setRequired(false)
                 )
         )
-        // 2. HABILITAR SIGUIENTE FASE
+        // 2. AVANZAR FASE
         .addSubcommand(sub =>
             sub
                 .setName("fase")
-                .setDescription("Habilita la siguiente fase de evaluación para el aspirante")
+                .setDescription("Anuncia el pase a Fase 2 o a Fase 3 (y genera la solicitud de cita en Fase 3)")
                 .addIntegerOption(opt =>
                     opt.setName("fase")
-                        .setDescription("Número de fase a habilitar")
+                        .setDescription("Fase a la que avanza el aspirante")
                         .setRequired(true)
                         .addChoices(
-                            { name: "Fase 2: Aptitud y Táctica", value: 2 },
-                            { name: "Fase 3: Ética y Juramento", value: 3 }
+                            { name: "Fase 2: Anunciar pase satisfactorio a Fase 2", value: 2 },
+                            { name: "Fase 3: Anunciar pase a Fase 3 y generar cita", value: 3 }
                         )
                 )
                 .addUserOption(opt =>
                     opt.setName("aspirante")
-                        .setDescription("Aspirante a quien se le autoriza la fase (opcional si estás en su ticket)")
+                        .setDescription("Aspirante que avanza de fase (opcional si estás en su ticket)")
                         .setRequired(false)
                 )
         )
@@ -163,7 +163,7 @@ module.exports = {
             }
 
             // ========================================================
-            // 2. SUBCOMANDO: FASE
+            // 2. SUBCOMANDO: FASE (ANUNCIAR FASE 2 O FASE 3 + CITA)
             // ========================================================
             if (subcmd === "fase") {
                 await interaction.deferReply({ ephemeral: true });
@@ -178,16 +178,59 @@ module.exports = {
                     process = await recruitmentService.getProcessByTicketChannel(db, interaction.channelId);
                 }
 
+                // Si todavía no habían ejecutado /reclutamiento iniciar, tomar el ticket automáticamente como Fase 1
                 if (!process) {
+                    let ticketChannel = interaction.channel;
+                    let ticketRow = await db.get(
+                        "SELECT * FROM tickets WHERE channel_id = ? ORDER BY id DESC LIMIT 1",
+                        [interaction.channelId]
+                    );
+
+                    if (!ticketRow && applicantOpt) {
+                        ticketRow = await db.get(
+                            "SELECT * FROM tickets WHERE user_id = ? AND status = 'OPEN' ORDER BY id DESC LIMIT 1",
+                            [applicantOpt.id]
+                        );
+                        if (ticketRow?.channel_id) {
+                            const fetchedCh = bot.client.channels.cache.get(ticketRow.channel_id) ||
+                                await bot.client.channels.fetch(ticketRow.channel_id).catch(() => null);
+                            if (fetchedCh) ticketChannel = fetchedCh;
+                        }
+                    }
+
+                    let applicant = applicantOpt;
+                    if (!applicant && ticketRow?.user_id) {
+                        applicant = await bot.client.users.fetch(ticketRow.user_id).catch(() => null);
+                    }
+
+                    if (!applicant) {
+                        return await interaction.editReply({
+                            content: "<:forbidden:1568246186702274733> No se encontró un expediente activo ni un ticket válido aquí. Indica el `aspirante` o ejecuta el comando dentro de su ticket."
+                        });
+                    }
+
+                    process = await recruitmentService.startRecruitment(
+                        bot,
+                        ticketChannel,
+                        applicant,
+                        interaction.member,
+                        { silent: true }
+                    );
+                }
+
+                const result = await recruitmentService.enableNextPhase(bot, process.id, targetPhase, interaction.member);
+
+                if (targetPhase === 2) {
                     return await interaction.editReply({
-                        content: "<:forbidden:1568246186702274733> No se encontró ningún proceso de reclutamiento activo para este aspirante o canal."
+                        content: `<:check:1563959567191244892> Se ha anunciado satisfactoriamente en el ticket que <@${process.applicant_id}> pasó a la **Fase 2** (Expediente **#${process.id}**).`
                     });
                 }
 
-                await recruitmentService.enableNextPhase(bot, process.id, targetPhase, interaction.member);
-
+                const solText = result?.submission?.id ? ` (Solicitud de cita **#${result.submission.id}**)` : "";
                 return await interaction.editReply({
-                    content: `<:check:1563959567191244892> Se ha autorizado y habilitado la **Fase ${targetPhase}** para el expediente **#${process.id}** (<@${process.applicant_id}>).`
+                    content:
+                        `<:check:1563959567191244892> Se anunció el pase de <@${process.applicant_id}> a la **Fase 3**${solText} y se envió al canal de citas para agendar.\n` +
+                        (result?.submission?.id ? `Puedes agendar desde el botón en \`gestion-de-citas\` o usando \`/cita agendar solicitud_id:${result.submission.id}\`.` : "")
                 });
             }
 

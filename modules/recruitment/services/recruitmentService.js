@@ -39,10 +39,28 @@ module.exports = {
     },
 
     /**
-     * Inicia un nuevo proceso de reclutamiento dentro de un ticket
+     * Recupera las respuestas del formulario inicial de apertura del ticket (Fase 1)
      */
-    async startRecruitment(bot, channel, applicantUser, actorMember) {
+    async getTicketFormAnswers(db, ticketId) {
+        if (!db || !ticketId) return [];
+        const rows = await db.all(
+            "SELECT field_id, field_label, response_value FROM ticket_responses WHERE ticket_id = ? ORDER BY id ASC",
+            [ticketId]
+        ).catch(() => []);
+
+        return (rows || []).map((r, idx) => ({
+            field_id: String(r.field_id || `ticket_field_${idx + 1}`),
+            label: r.field_label || `Pregunta ${idx + 1}`,
+            value: r.response_value || "Sin respuesta"
+        }));
+    },
+
+    /**
+     * Inicia un proceso de reclutamiento vinculando automáticamente el formulario del ticket como Fase 1.
+     */
+    async startRecruitment(bot, channel, applicantUser, actorMember, options = {}) {
         const db = bot.db;
+        const { silent = false } = options;
 
         // 1. Validar que el aspirante no tenga un proceso activo
         const existing = await this.getActiveProcessByApplicant(db, applicantUser.id);
@@ -56,15 +74,16 @@ module.exports = {
             [channel.id]
         );
 
-        const ticketId = ticketRow ? ticketRow.id : 0;
+        const ticketId = ticketRow ? Number(ticketRow.id) : 0;
         const now = Date.now();
+        const ticketAnswers = await this.getTicketFormAnswers(db, ticketId);
 
-        // 3. Crear el registro en recruitment_processes
+        // 3. Crear el registro ya con Fase 1 completada (formulario inicial del ticket)
         await db.run(
             `INSERT INTO recruitment_processes (
                 ticket_id, channel_id, applicant_id, applicant_tag,
                 status, current_phase, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'FASE_1_PENDIENTE', 1, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, 'FASE_1_COMPLETADA', 1, ?, ?, ?)`,
             [
                 ticketId,
                 channel.id,
@@ -78,21 +97,32 @@ module.exports = {
 
         const process = await this.getActiveProcessByApplicant(db, applicantUser.id);
 
-        // 4. Publicar mensaje institucional en el ticket con el botón de Fase 1
-        const welcomeEmbed = embeds.processStartedEmbed(process, applicantUser);
-        const buttonRow = embeds.buildPhaseButton(1, process.id);
+        // 4. Registrar Fase 1 automáticamente con los datos del ticket
+        const phase1Payload = ticketAnswers.length > 0
+            ? ticketAnswers
+            : [{ field_id: "ticket_entry", label: "Fase 1 (Ticket)", value: "Formulario inicial registrado en la apertura del ticket." }];
 
-        await channel.send({
-            content: `<@${applicantUser.id}> 🪖 **Convocatoria Oficial de Reclutamiento**`,
-            embeds: [welcomeEmbed],
-            components: [buttonRow]
-        });
+        await db.run(
+            `INSERT INTO recruitment_phase_submissions (
+                process_id, applicant_id, phase, answers_json, submitted_at, status
+            ) VALUES (?, ?, 1, ?, ?, 'COMPLETADA')`,
+            [process.id, applicantUser.id, JSON.stringify(phase1Payload), now]
+        ).catch(() => null);
+
+        // 5. Publicar mensaje informativo en el ticket (sin volver a pedir formulario)
+        if (!silent && channel && typeof channel.send === "function") {
+            const welcomeEmbed = embeds.processStartedEmbed(process, applicantUser, ticketAnswers);
+            await channel.send({
+                content: `<@${applicantUser.id}> 🪖 **Expediente de Reclutamiento Iniciado (Fase 1 Validada desde Ticket)**`,
+                embeds: [welcomeEmbed]
+            }).catch(() => null);
+        }
 
         return process;
     },
 
     /**
-     * Procesa y almacena las respuestas de un formulario de fase
+     * Mantiene compatibilidad si algún botón antiguo de formulario sigue abierto en tickets viejos
      */
     async submitPhaseForm(bot, processId, phase, answers, user) {
         const db = bot.db;
@@ -103,28 +133,20 @@ module.exports = {
             throw new Error("Solo el aspirante asignado a este expediente puede completar los formularios.");
         }
 
-        if (process.current_phase !== phase) {
-            throw new Error(`La fase activa en tu expediente es la Fase ${process.current_phase}, no la Fase ${phase}.`);
-        }
-
-        // Comprobar si ya completó esta fase
         const existingSub = await db.get(
             "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = ?",
             [process.id, phase]
         );
         if (existingSub) {
-            throw new Error(`Ya has completado y enviado el formulario de la Fase ${phase}.`);
+            throw new Error(`Ya se registró anteriormente la Fase ${phase}.`);
         }
 
         const now = Date.now();
-        const answersJson = JSON.stringify(answers);
-
-        // 1. Registrar la entrega de la fase
         await db.run(
             `INSERT INTO recruitment_phase_submissions (
                 process_id, applicant_id, phase, answers_json, submitted_at, status
             ) VALUES (?, ?, ?, ?, ?, 'PENDIENTE_ASIGNACION')`,
-            [process.id, user.id, phase, answersJson, now]
+            [process.id, user.id, phase, JSON.stringify(answers), now]
         );
 
         const newSubmission = await db.get(
@@ -132,25 +154,11 @@ module.exports = {
             [process.id, phase]
         );
 
-        // 2. Actualizar el estado del proceso
-        const nextStatus = (phase === 3) ? "FASES_COMPLETADAS" : `FASE_${phase}_COMPLETADA`;
         await db.run(
-            `UPDATE recruitment_processes
-             SET status = ?, updated_at = ?
-             WHERE id = ?`,
-            [nextStatus, now, process.id]
+            `UPDATE recruitment_processes SET status = ?, updated_at = ? WHERE id = ?`,
+            [`FASE_${phase}_COMPLETADA`, now, process.id]
         );
 
-        // 3. Confirmar en el ticket del aspirante
-        const ticketChannel = bot.client.channels.cache.get(process.channel_id) ||
-            await bot.client.channels.fetch(process.channel_id).catch(() => null);
-
-        if (ticketChannel && ticketChannel.isTextBased()) {
-            const completedEmbed = embeds.phaseCompletedEmbed(process, phase, user);
-            await ticketChannel.send({ embeds: [completedEmbed] }).catch(() => null);
-        }
-
-        // 4. Publicar embed individual en el canal gestion-de-citas
         try {
             await appointmentService.publishAppointmentRequest(bot, newSubmission.id);
         } catch (err) {
@@ -161,7 +169,7 @@ module.exports = {
     },
 
     /**
-     * Habilita la siguiente fase (Fase 2 o Fase 3)
+     * Avanza a Fase 2 (anuncio oficial) o Fase 3 (anuncio oficial + generación automática de cita).
      */
     async enableNextPhase(bot, processId, targetPhase, actorMember) {
         const db = bot.db;
@@ -173,61 +181,126 @@ module.exports = {
         }
 
         if (targetPhase < 2 || targetPhase > 3) {
-            throw new Error("Solo es posible habilitar la Fase 2 o la Fase 3 mediante este comando.");
+            throw new Error("Solo es posible avanzar a la Fase 2 o a la Fase 3 mediante este comando.");
         }
 
-        // Comprobar que la fase anterior esté completada
-        const prevPhase = targetPhase - 1;
-        const prevSubmission = await db.get(
-            "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = ?",
-            [process.id, prevPhase]
-        );
-
-        if (!prevSubmission) {
-            throw new Error(`El aspirante aún no ha completado el formulario de la Fase ${prevPhase}. No es posible avanzar a la Fase ${targetPhase}.`);
-        }
-
-        // Comprobar que no haya completado ya la fase destino
-        const existingSub = await db.get(
-            "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = ?",
-            [process.id, targetPhase]
-        );
-        if (existingSub) {
-            throw new Error(`El aspirante ya completó anteriormente la Fase ${targetPhase}.`);
+        const currentPhase = Number(process.current_phase || 1);
+        if (currentPhase >= targetPhase) {
+            throw new Error(`El expediente #${process.id} ya se encuentra en la **Fase ${currentPhase}**.`);
         }
 
         const now = Date.now();
-
-        // Actualizar proceso
-        await db.run(
-            `UPDATE recruitment_processes
-             SET status = ?, current_phase = ?, updated_at = ?
-             WHERE id = ?`,
-            [`FASE_${targetPhase}_PENDIENTE`, targetPhase, now, process.id]
-        );
-
         const applicantUser = await bot.client.users.fetch(process.applicant_id).catch(() => ({
             id: process.applicant_id,
             tag: process.applicant_tag || "Aspirante",
             username: process.applicant_tag || "Aspirante"
         }));
 
-        // Notificar en el ticket con el botón de la nueva fase
         const ticketChannel = bot.client.channels.cache.get(process.channel_id) ||
             await bot.client.channels.fetch(process.channel_id).catch(() => null);
 
-        if (ticketChannel && ticketChannel.isTextBased()) {
-            const readyEmbed = embeds.phaseReadyEmbed(process, targetPhase, applicantUser);
-            const buttonRow = embeds.buildPhaseButton(targetPhase, process.id);
+        // ============================================================
+        // FASE 2: Solo anuncia satisfactoriamente el paso a Fase 2
+        // ============================================================
+        if (targetPhase === 2) {
+            await db.run(
+                `UPDATE recruitment_processes
+                 SET status = 'FASE_2_COMPLETADA', current_phase = 2, updated_at = ?
+                 WHERE id = ?`,
+                [now, process.id]
+            );
 
-            await ticketChannel.send({
-                content: `<@${process.applicant_id}> 🎖️ **Avance de Fase Autorizado**`,
-                embeds: [readyEmbed],
-                components: [buttonRow]
-            });
+            const existingSub2 = await db.get(
+                "SELECT id FROM recruitment_phase_submissions WHERE process_id = ? AND phase = 2",
+                [process.id]
+            );
+            if (!existingSub2) {
+                await db.run(
+                    `INSERT INTO recruitment_phase_submissions (
+                        process_id, applicant_id, phase, answers_json, submitted_at, status
+                    ) VALUES (?, ?, 2, ?, ?, 'APROBADA')`,
+                    [
+                        process.id,
+                        process.applicant_id,
+                        JSON.stringify([{ field_id: "phase_2", label: "Fase 2", value: `Avance autorizado por ${actorMember.user?.tag || actorMember.id}` }]),
+                        now
+                    ]
+                );
+            }
+
+            if (ticketChannel && ticketChannel.isTextBased()) {
+                const phase2Embed = embeds.phaseReadyEmbed(process, 2, applicantUser, actorMember);
+                await ticketChannel.send({
+                    content: `<@${process.applicant_id}> 🎖️ **¡Has pasado satisfactoriamente a la Fase 2 de reclutamiento!**`,
+                    embeds: [phase2Embed]
+                }).catch(() => null);
+            }
+
+            return { process: await this.getProcessById(db, process.id), submission: null };
         }
 
-        return process;
+        // ============================================================
+        // FASE 3: Anuncia paso a Fase 3 y genera la solicitud de cita
+        // ============================================================
+        await db.run(
+            `UPDATE recruitment_processes
+             SET status = 'FASES_COMPLETADAS', current_phase = 3, updated_at = ?
+             WHERE id = ?`,
+            [now, process.id]
+        );
+
+        // Recuperar formulario inicial de Fase 1 (ticket) para mostrarlo en la ficha de citas
+        let phase1Answers = await this.getTicketFormAnswers(db, process.ticket_id);
+        if (!phase1Answers.length) {
+            const p1Sub = await db.get(
+                "SELECT answers_json FROM recruitment_phase_submissions WHERE process_id = ? AND phase = 1 ORDER BY id DESC LIMIT 1",
+                [process.id]
+            );
+            if (p1Sub?.answers_json) {
+                try { phase1Answers = JSON.parse(p1Sub.answers_json); } catch (_) {}
+            }
+        }
+        if (!phase1Answers.length) {
+            phase1Answers = [
+                { field_id: "phase_3_auto", label: "Fase 3 — Cita", value: `Pase a Fase 3 y solicitud de cita autorizada por ${actorMember.user?.tag || actorMember.id}` }
+            ];
+        }
+
+        let submission3 = await db.get(
+            "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = 3 ORDER BY id DESC LIMIT 1",
+            [process.id]
+        );
+
+        if (!submission3) {
+            await db.run(
+                `INSERT INTO recruitment_phase_submissions (
+                    process_id, applicant_id, phase, answers_json, submitted_at, status
+                ) VALUES (?, ?, 3, ?, ?, 'PENDIENTE_ASIGNACION')`,
+                [process.id, process.applicant_id, JSON.stringify(phase1Answers), now]
+            );
+            submission3 = await db.get(
+                "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = 3 ORDER BY id DESC LIMIT 1",
+                [process.id]
+            );
+        }
+
+        if (ticketChannel && ticketChannel.isTextBased()) {
+            const phase3Embed = embeds.phaseReadyEmbed(process, 3, applicantUser, actorMember, submission3?.id);
+            await ticketChannel.send({
+                content: `<@${process.applicant_id}> 🎖️ **¡Has pasado satisfactoriamente a la Fase 3!** Se ha generado tu solicitud para agendar cita.`,
+                embeds: [phase3Embed]
+            }).catch(() => null);
+        }
+
+        if (submission3) {
+            try {
+                await appointmentService.publishAppointmentRequest(bot, submission3.id);
+            } catch (err) {
+                console.error(`[recruitment] Error publicando solicitud de cita #${submission3.id}:`, err);
+            }
+        }
+
+        return { process: await this.getProcessById(db, process.id), submission: submission3 };
     },
 
     /**
@@ -336,7 +409,7 @@ module.exports = {
                         `¡Felicitaciones <@${process.applicant_id}>! Has superado exitosamente las tres fases de selección militar y has sido **APROBADO** para ingresar al Ejército Nacional.${roleAssigned ? "\n\n*(Rol institucional asignado correctamente)*" : ""}\n\n` +
                         `**Observaciones / Asignación:** ${reason}\n` +
                         `**Evaluador:** <@${actorMember.id}>` :
-                        `Estimado <@${process.applicant_id}>, tras la evaluación de tus formularios y entrevistas, tu solicitud de ingreso ha sido **RECHAZADA** en esta convocatoria.\n\n` +
+                        `Estimado <@${process.applicant_id}>, tras la evaluación de tus antecedentes y cita, tu solicitud de ingreso ha sido **RECHAZADA** en esta convocatoria.\n\n` +
                         `**Motivo institucional:** ${reason}\n` +
                         `**Evaluador:** <@${actorMember.id}>`
                 )
