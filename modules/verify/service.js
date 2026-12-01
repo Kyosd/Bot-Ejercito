@@ -139,6 +139,8 @@ module.exports = {
     },
 
     async submitRequest(bot, interaction) {
+        await interaction.deferReply({ ephemeral: true });
+
         const displayName = interaction.fields.getTextInputValue("display_name").replace(/\s+/g, " ").trim();
         const db = bot.db;
         const userId = interaction.user.id;
@@ -148,9 +150,8 @@ module.exports = {
         if (personnelService) {
             const veto = await personnelService.getActiveVeto(bot, userId);
             if (veto) {
-                return interaction.reply({
-                    content: formatVetoBlockMessage(veto),
-                    ephemeral: true
+                return interaction.editReply({
+                    content: formatVetoBlockMessage(veto)
                 });
             }
         }
@@ -158,9 +159,8 @@ module.exports = {
         const profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
         const isDischarged = profile && (profile.institutional_status === "BAJA" || profile.institutional_status === "INACTIVO");
         if (profile?.verified_at && !isDischarged) {
-            return interaction.reply({
-                content: "Ya estás verificado. Si necesitas corregir tu placa o nombre, habla con el Alto Mando.",
-                ephemeral: true
+            return interaction.editReply({
+                content: "Ya estás verificado. Si necesitas corregir tu placa o nombre, habla con el Alto Mando."
             });
         }
 
@@ -169,21 +169,21 @@ module.exports = {
             [userId]
         );
         if (pending) {
-            return interaction.reply({
-                content: "Ya tienes una solicitud en revisión. Espera la decisión del Alto Mando.",
-                ephemeral: true
+            return interaction.editReply({
+                content: "Ya tienes una solicitud en revisión. Espera la decisión del Alto Mando."
             });
         }
 
         const channel = await fetchTextChannel(bot, config.requestsChannel);
         if (!channel?.isTextBased()) {
-            return interaction.reply({
-                content: "No está configurado el canal de solicitudes de verificación (`CHANNEL_VERIFICATION` o `CHANNEL_VERIFY_REQUESTS`).",
-                ephemeral: true
+            return interaction.editReply({
+                content: "No está configurado el canal de solicitudes de verificación (`CHANNEL_VERIFICATION` o `CHANNEL_VERIFY_REQUESTS`)."
             });
         }
 
-        const memberForRank = interaction.member;
+        const memberForRank = interaction.member?.roles?.cache
+            ? interaction.member
+            : (await interaction.guild?.members?.fetch?.(userId).catch(() => null)) || interaction.member;
         const resolved = resolveMemberRank(memberForRank);
         const previewCode = resolved.code;
 
@@ -217,9 +217,8 @@ module.exports = {
             [userId, displayName, sent.channel.id, sent.id, Date.now()]
         );
 
-        return interaction.reply({
-            content: "Tu solicitud <a:send:1563959848914128937> fue enviada al Alto Mando. Te notificarán al verificarla.",
-            ephemeral: true
+        return interaction.editReply({
+            content: "Tu solicitud <a:send:1563959848914128937> fue enviada al Alto Mando. Te notificarán al verificarla."
         });
     },
 
@@ -280,6 +279,8 @@ module.exports = {
             });
         }
 
+        await interaction.deferReply({ ephemeral: true });
+
         const messageId = interaction.customId.replace("VERIFY_DENY_MODAL_", "");
         const reason = interaction.fields.getTextInputValue("deny_reason")?.trim() || "No cumple con los requisitos o formato solicitado.";
         const db = bot.db;
@@ -290,9 +291,8 @@ module.exports = {
         );
 
         if (!request) {
-            return interaction.reply({
-                content: "Esta solicitud ya no se encuentra pendiente.",
-                ephemeral: true
+            return interaction.editReply({
+                content: "Esta solicitud ya no se encuentra pendiente."
             });
         }
 
@@ -357,9 +357,8 @@ module.exports = {
             `Por favor, corrige los datos necesarios y contacta al Alto Mando o vuelve a solicitarla cuando cumplas los requisitos.`
         ).catch(() => null);
 
-        return interaction.reply({
-            content: `<a:check:1563959567191244892> Solicitud de <@${request.user_id}> rechazada y notificada en su canal correspondiente.`,
-            ephemeral: true
+        return interaction.editReply({
+            content: `<a:check:1563959567191244892> Solicitud de <@${request.user_id}> rechazada y notificada en su canal correspondiente.`
         });
     },
 
@@ -376,6 +375,13 @@ module.exports = {
             });
         }
 
+        if (!approved) {
+            return this.openDenyModal(bot, interaction);
+        }
+
+        // Diferir inmediatamente para evitar timeout de 3 segundos mientras se asignan roles/apodo/hilo
+        await interaction.deferUpdate();
+
         const db = bot.db;
         const request = await db.get(
             "SELECT * FROM verification_requests WHERE message_id = ? AND status = 'PENDING'",
@@ -383,14 +389,10 @@ module.exports = {
         );
 
         if (!request) {
-            return interaction.reply({
+            return interaction.followUp({
                 content: "Esta solicitud ya no está pendiente.",
                 ephemeral: true
             });
-        }
-
-        if (!approved) {
-            return this.openDenyModal(bot, interaction);
         }
 
         // Comprobar veto institucional antes de otorgar rol alguno
@@ -398,7 +400,7 @@ module.exports = {
         if (personnelService) {
             const veto = await personnelService.getActiveVeto(bot, request.user_id);
             if (veto) {
-                return interaction.reply({
+                return interaction.followUp({
                     content: `⛔ No se puede aprobar la verificación porque <@${request.user_id}> posee un **${veto.veto_type}** activo (${veto.reason}).`,
                     ephemeral: true
                 });
@@ -408,7 +410,7 @@ module.exports = {
         const guild = interaction.guild;
         const member = await guild.members.fetch(request.user_id).catch(() => null);
         if (!member) {
-            return interaction.reply({
+            return interaction.followUp({
                 content: "No se encontró al miembro en el servidor.",
                 ephemeral: true
             });
@@ -416,7 +418,7 @@ module.exports = {
 
         const me = guild.members.me;
         if (!me?.permissions.has(PermissionFlagsBits.ManageNicknames) || !me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-            return interaction.reply({
+            return interaction.followUp({
                 content: "El bot necesita permisos de **Gestionar apodos** y **Gestionar roles**, y su rol debe estar por encima de los roles a asignar.",
                 ephemeral: true
             });
@@ -470,17 +472,18 @@ module.exports = {
         });
 
         const saved = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [request.user_id]);
-        const nick = await applyNicknameAndRoles(guild, member, saved.plate, request.display_name, saved.rank_code || code);
+        const nick = await applyNicknameAndRoles(guild, member, saved?.plate || plate, request.display_name, saved?.rank_code || code);
 
-        // Fase 3: Crear automáticamente hilo personal de abastecimiento
+        // Crear automáticamente hilo/discusión personal en el canal configurado
         let supplyThreadInfo = null;
         try {
-            const suppliesService = bot.modules?.supplies?.service;
+            const suppliesService = bot.modules?.supplies?.service || require("../supplies/service");
             if (suppliesService) {
                 supplyThreadInfo = await suppliesService.getOrCreateUserSupplyThread(bot, guild, request.user_id);
             }
         } catch (err) {
             console.warn("[verify] Error creando hilo personal de abastecimientos:", err.message);
+            supplyThreadInfo = { thread: null, error: err.message };
         }
 
         const resultEmbed = EmbedBuilder.from(interaction.message.embeds[0] || new EmbedBuilder())
@@ -490,17 +493,33 @@ module.exports = {
 
         if (supplyThreadInfo?.thread) {
             resultEmbed.addFields({
-                name: "🔒 Hilo privado personal",
+                name: "🔒 Hilo privado / discusión personal",
                 value: `<#${supplyThreadInfo.thread.id}>`,
+                inline: false
+            });
+        } else if (supplyThreadInfo?.error) {
+            resultEmbed.addFields({
+                name: "⚠️ Aviso sobre hilo personal",
+                value: `No se pudo crear automáticamente: \`${supplyThreadInfo.error}\`. Usa \`/verificacion canal-hilos\` para configurar el canal/foro.`,
                 inline: false
             });
         }
 
-        await interaction.update({
+        await interaction.editReply({
             content: `Aprobada por <@${interaction.user.id}>.`,
             embeds: [resultEmbed],
             components: []
         });
+
+        await interaction.followUp({
+            content:
+                `<a:check:1563959567191244892> **Verificación aprobada exitosamente.**\n` +
+                `• **Soldado:** <@${request.user_id}> (\`${nick}\`)\n` +
+                (supplyThreadInfo?.thread
+                    ? `• **Hilo / discusión creada:** <#${supplyThreadInfo.thread.id}>`
+                    : `• ⚠️ **Hilo no creado:** ${supplyThreadInfo?.error || "Canal de hilos no configurado (usa `/verificacion canal-hilos`)."}`),
+            ephemeral: true
+        }).catch(() => null);
 
         await member.send(
             `<a:check:1563959567191244892> **Verificación completada.**\n` +
@@ -508,6 +527,55 @@ module.exports = {
             `Ya tienes acceso a los canales de la unidad.` +
             (supplyThreadInfo?.thread ? `\n🔒 Tu hilo personal y privado ha sido creado: <#${supplyThreadInfo.thread.id}> (exclusivo para ti y el Alto Mando).` : "")
         ).catch(() => null);
+    },
+
+    /**
+     * Borra todas las solicitudes y registros de verificación para reiniciar el sistema limpiamente.
+     */
+    async clearAllVerifications(bot, guild, { removeVerifiedRoles = false } = {}) {
+        const db = bot.db;
+        const reqRow = await db.get("SELECT COUNT(*) AS cnt FROM verification_requests").catch(() => ({ cnt: 0 }));
+        const profRow = await db.get("SELECT COUNT(*) AS cnt FROM soldier_profiles WHERE verified_at IS NOT NULL").catch(() => ({ cnt: 0 }));
+        const threadRow = await db.get("SELECT COUNT(*) AS cnt FROM supply_threads").catch(() => ({ cnt: 0 }));
+
+        const verifiedUsers = removeVerifiedRoles
+            ? await db.all("SELECT user_id FROM soldier_profiles WHERE verified_at IS NOT NULL").catch(() => [])
+            : [];
+
+        await db.transaction(async (tx) => {
+            await tx.run("DELETE FROM verification_requests");
+            await tx.run("DELETE FROM supply_threads");
+            await tx.run(
+                `UPDATE soldier_profiles
+                 SET verified_at = NULL,
+                     verified_by = NULL,
+                     plate = NULL,
+                     display_name = NULL`
+            );
+        });
+
+        let rolesRemovedCount = 0;
+        if (removeVerifiedRoles && guild && config.verifiedRoleIds.length > 0 && verifiedUsers.length > 0) {
+            for (const u of verifiedUsers) {
+                const m = guild.members.cache.get(u.user_id) || await guild.members.fetch(u.user_id).catch(() => null);
+                if (!m) continue;
+                let removed = false;
+                for (const roleId of config.verifiedRoleIds) {
+                    if (m.roles.cache.has(roleId)) {
+                        await m.roles.remove(roleId, "Reinicio masivo de verificaciones").catch(() => null);
+                        removed = true;
+                    }
+                }
+                if (removed) rolesRemovedCount++;
+            }
+        }
+
+        return {
+            deletedRequests: Number(reqRow?.cnt || 0),
+            resetProfiles: Number(profRow?.cnt || 0),
+            deletedThreads: Number(threadRow?.cnt || 0),
+            rolesRemovedCount
+        };
     },
 
     async syncNickname(guild, userId, profile) {

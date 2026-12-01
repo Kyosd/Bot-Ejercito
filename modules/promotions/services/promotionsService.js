@@ -67,16 +67,13 @@ module.exports = {
             if (ch && typeof ch.isTextBased === "function" && ch.isTextBased()) return ch;
         }
 
-        // 3. Búsqueda por nombre
+        // 3. Búsqueda por nombre (priorizando canales de gestión/despacho)
         const channels = await (guild?.channels?.fetch ? guild.channels.fetch().catch(() => guild?.channels?.cache) : guild?.channels?.cache);
         const list = Array.isArray(channels) ? channels : (channels?.values ? Array.from(channels.values()) : []);
-        const found = list.find(c =>
-            c && typeof c.isTextBased === "function" && c.isTextBased() && c.name && (
-                c.name.toLowerCase() === "gestion-ascensos" ||
-                c.name.toLowerCase() === "gestion_ascensos" ||
-                c.name.toLowerCase().includes("ascensos")
-            )
-        );
+        const textChannels = list.filter(c => c && typeof c.isTextBased === "function" && c.isTextBased() && c.name);
+        const found =
+            textChannels.find(c => ["gestion-ascensos", "gestion_ascensos", "despacho-ascensos"].includes(c.name.toLowerCase())) ||
+            textChannels.find(c => c.name.toLowerCase().includes("ascensos") && !c.name.toLowerCase().includes("solicitud") && !c.name.toLowerCase().includes("panel"));
 
         return found || null;
     },
@@ -180,6 +177,11 @@ module.exports = {
             throw new Error("Ya dispones de una solicitud de ascenso PENDIENTE de revisión por el Alto Mando.");
         }
 
+        const dispatchChannel = await this.getDispatchChannel(guild, bot);
+        if (!dispatchChannel) {
+            throw new Error("No hay ningún canal configurado para recibir solicitudes de ascensos. Un mando debe configurar el canal con `/ascensos canal`.");
+        }
+
         const now = Date.now();
         const res = await bot.db.run(`
             INSERT INTO promotion_requests (
@@ -193,28 +195,25 @@ module.exports = {
         const request = await this.getRequestById(bot.db, requestId);
 
         // Publicar en canal de despacho para Alto Mando
-        const dispatchChannel = await this.getDispatchChannel(guild, bot);
-        if (dispatchChannel) {
-            try {
-                const embedsModule = require("../embeds");
-                const member = await guild?.members?.fetch?.(userId).catch(() => null);
-                const resolvedCurrentRank = member ? resolveMemberRank(member) : null;
+        try {
+            const embedsModule = require("../embeds");
+            const member = await guild?.members?.fetch?.(userId).catch(() => null);
+            const resolvedCurrentRank = member ? resolveMemberRank(member) : null;
 
-                const { embed, components } = embedsModule.buildDispatchEmbed(request, resolvedCurrentRank);
-                const msg = await dispatchChannel.send({ embeds: [embed], components });
+            const { embed, components } = embedsModule.buildDispatchEmbed(request, resolvedCurrentRank);
+            const msg = await dispatchChannel.send({ embeds: [embed], components });
 
-                await bot.db.run(`
-                    UPDATE promotion_requests
-                    SET dispatch_channel_id = ?, dispatch_message_id = ?
-                    WHERE id = ?
-                `, [dispatchChannel.id, msg.id, requestId]);
+            await bot.db.run(`
+                UPDATE promotion_requests
+                SET dispatch_channel_id = ?, dispatch_message_id = ?
+                WHERE id = ?
+            `, [dispatchChannel.id, msg.id, requestId]);
 
-                request.dispatch_channel_id = dispatchChannel.id;
-                request.dispatch_message_id = msg.id;
-            } catch (err) {
-                await bot.db.run("DELETE FROM promotion_requests WHERE id = ?", [requestId]).catch(() => null);
-                throw err;
-            }
+            request.dispatch_channel_id = dispatchChannel.id;
+            request.dispatch_message_id = msg.id;
+        } catch (err) {
+            await bot.db.run("DELETE FROM promotion_requests WHERE id = ?", [requestId]).catch(() => null);
+            throw err;
         }
 
         return request;

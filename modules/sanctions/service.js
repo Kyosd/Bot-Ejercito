@@ -194,12 +194,12 @@ module.exports = {
 
                 const currentWarnings = warnRow ? Number(warnRow.warnings || 0) : 0;
 
-                if (currentWarnings >= 3 && profileRow?.institutional_status === "BAJA") {
+                if (currentWarnings >= 4 && profileRow?.institutional_status === "BAJA") {
                     return { alreadyAtLimit: true, newWarning: currentWarnings };
                 }
 
-                // Si es FALTA_EXTREMA, va directo al límite 3/3
-                let nextWarn = levelDef.immediateDischarge ? 3 : Math.min(3, currentWarnings + 1);
+                // Escala de 4 niveles (Llamado cuenta como 1/4, 1/3 -> 2/4, 2/3 -> 3/4, 3/3 -> 4/4)
+                let nextWarn = levelDef.immediateDischarge ? 4 : Math.min(4, currentWarnings + 1);
 
                 await tx.run(
                     `
@@ -239,12 +239,11 @@ module.exports = {
             }
 
             newWarning = txRes.newWarning;
-            isCourtMartial = newWarning >= 3 || levelDef.immediateDischarge;
+            isCourtMartial = newWarning >= 4 || Boolean(levelDef.immediateDischarge);
 
-            // Determinar rol disciplinario
-            let targetRoleKey = "adv1";
-            if (newWarning === 2) targetRoleKey = "adv2";
-            else if (newWarning >= 3) targetRoleKey = "adv3";
+            // Determinar rol disciplinario según el nivel aplicado (o 3/3 si alcanzó el límite 4/4)
+            let targetRoleKey = levelDef.roleKey || "call";
+            if (isCourtMartial) targetRoleKey = "adv3";
 
             if (guild) {
                 await this.syncDisciplinaryRoles(guild, soldierId, targetRoleKey, bot);
@@ -255,7 +254,7 @@ module.exports = {
                 demotionResult = await this.demoteSoldier(bot, guild, soldierId, demotionRanks, issuedByTag);
             }
 
-            // Aplicar baja automática / expulsión y veto si llega a 3/3 o falta extrema
+            // Aplicar baja automática / expulsión y veto si llega a 4/4 o falta extrema
             if (isCourtMartial) {
                 const personnelService = bot.modules?.personnel?.service;
                 if (personnelService) {
@@ -264,7 +263,7 @@ module.exports = {
                         targetUserId: soldierId,
                         actorId: issuedBy,
                         actorTag: issuedByTag,
-                        reason: `Baja institucional por ${levelDef.name} (${newWarning}/3). Última infracción: ${reason}`,
+                        reason: `Baja institucional por ${levelDef.name} (${newWarning}/4). Última infracción: ${reason}`,
                         dischargeType: levelDef.immediateDischarge ? "EXPULSION_INMEDIATA" : "AUTOMATICA_3_ADV",
                         skipNotify: true
                     });
@@ -415,9 +414,14 @@ module.exports = {
         // Sincronizar roles en Discord
         if (guild) {
             let roleKey = null;
-            if (remainingWarnings === 1) roleKey = "adv1";
-            else if (remainingWarnings === 2) roleKey = "adv2";
-            else if (remainingWarnings >= 3) roleKey = "adv3";
+            if (remainingWarnings > 0) {
+                const latestRemaining = await bot.db.get(
+                    "SELECT sanction_type FROM sanctions WHERE soldier_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1",
+                    [soldierId]
+                );
+                const fallbackMap = { 1: "call", 2: "adv1", 3: "adv2", 4: "adv3" };
+                roleKey = config.LEVELS[latestRemaining?.sanction_type]?.roleKey || fallbackMap[Math.min(4, remainingWarnings)] || "call";
+            }
 
             await this.syncDisciplinaryRoles(guild, soldierId, roleKey, bot);
         }

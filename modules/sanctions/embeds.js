@@ -11,7 +11,7 @@ module.exports = {
             .setColor(cfg.colors.warning)
             .setTitle("Advertencias Activas")
             .setDescription(
-                `**Efectivo:** ${soldierTag}\n<a:alert:1565453809038262432> **${warnings}/3 advertencias activas**`
+                `**Efectivo:** ${soldierTag}\n<a:alert:1565453809038262432> **${warnings}/4 advertencias activas**`
             )
             .setTimestamp();
         return coreConfig.applyInstitutionThumbnail(embed);
@@ -31,7 +31,7 @@ module.exports = {
         const txt = list
             .map(
                 (x, i) =>
-                    `${i + 1}. <@${x.soldier_id}> — **${x.warnings}/3** advertencias`
+                    `${i + 1}. <@${x.soldier_id}> — **${x.warnings}/4** advertencias`
             )
             .join("\n");
 
@@ -54,7 +54,7 @@ module.exports = {
             .map(x => {
                 const date = `<t:${Math.floor(Number(x.timestamp) / 1000)}:d>`;
                 const levelDef = cfg.LEVELS[x.sanction_type] || null;
-                const title = levelDef ? levelDef.name : (x.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${x.warning_number}/3`);
+                const title = levelDef ? levelDef.name : (x.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${x.warning_number}/4`);
                 const revoked = x.status === "REVOKED" ? " ~~[ANULADA]~~" : "";
                 const fineTxt = x.fine_percentage > 0 ? ` [Multa: ${x.fine_percentage}%]` : "";
                 const obsTxt = x.observation_until ? " [En observación]" : "";
@@ -89,9 +89,7 @@ module.exports = {
                 `⚖️ **Grado de la Medida:** **${levelDef.name}**\n` +
                 `<a:read:1563965558884671638> **Infracción / Motivo:** ${data.reason}\n` +
                 (data.observations ? `📝 **Observaciones:** ${data.observations}\n` : "") +
-                (levelDef.isWarning
-                    ? `<a:alert:1565453809038262432> **Acumulación de ADV:** \`${result.newWarning}/3\` ${result.isCourtMartial ? "**[LÍMITE ALCANZADO]**" : ""}\n`
-                    : "ℹ️ **Medida Preventiva:** No acumula advertencias escritas (0/3)\n")
+                `<a:alert:1565453809038262432> **Acumulación de ADV:** \`${result.newWarning}/4\` ${result.isCourtMartial ? "**[LÍMITE ALCANZADO]**" : ""}\n`
             )
             .setFooter({
                 text: levelDef.cupula

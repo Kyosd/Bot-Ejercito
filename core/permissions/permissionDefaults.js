@@ -350,6 +350,26 @@ const DEFAULT_PERMISSIONS = {
         require_institutional_role: false,
         enabled: true
     },
+    "verificacion_limpiar": {
+        module: "verify",
+        name: "Limpiar / Borrar Verificaciones",
+        description: "Comando /verificacion limpiar para reiniciar solicitudes y perfiles verificados",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
+    "verificacion_canal_hilos": {
+        module: "verify",
+        name: "Configurar Canal de Hilos de Verificación",
+        description: "Comando /verificacion canal-hilos para establecer el canal o foro de discusiones",
+        category: CATEGORIES.ADMINISTRATIVO,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: false,
+        enabled: true
+    },
     "verify_decision": {
         module: "verify",
         name: "Aprobar / Rechazar Verificaciones",

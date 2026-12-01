@@ -7,10 +7,10 @@ const SANCTION_LEVELS = {
     LLAMADO: {
         id: "LLAMADO",
         name: "Llamado de Atención",
-        description: "Advertencia verbal de precaución. Multa de hasta 20% y no suma ADV (0/3).",
+        description: "Advertencia verbal preventiva. Cuenta como 1/4 en el conteo disciplinario (sin ser 1/3) y multa de hasta 20%.",
         maxFine: 20,
-        isWarning: false,
-        warningNumber: 0,
+        isWarning: true,
+        warningNumber: 1,
         observationDays: 0,
         roleKey: "call"
     },

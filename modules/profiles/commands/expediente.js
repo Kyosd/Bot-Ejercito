@@ -96,7 +96,7 @@ module.exports = {
         const warnings = warnRow?.warnings || 0;
         const blocked = await db.get("SELECT reason FROM hours_blocked WHERE user_id = ?", [userId]);
 
-        let disciplinario = `<a:alert:1565453809038262432> **Advertencias:** \`${warnings}/3\``;
+        let disciplinario = `<a:alert:1565453809038262432> **Advertencias:** \`${warnings}/4\``;
         if (veto) {
             const vetoExp = veto.veto_type === "PERMANENTE" ? "Permanente" : `hasta <t:${Math.floor(Number(veto.end_date) / 1000)}:d>`;
             disciplinario += `\n🚫 **VETO ${veto.veto_type}** (${vetoExp})\n*Motivo:* ${veto.reason}`;

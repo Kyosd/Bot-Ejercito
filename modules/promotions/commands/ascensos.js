@@ -1,11 +1,12 @@
 // modules/promotions/commands/ascensos.js
 "use strict";
 
-const { SlashCommandBuilder, ChannelType, EmbedBuilder } = require("discord.js");
+const { SlashCommandBuilder, ChannelType, EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
 const { permissionManager } = require("../../../core/permissions");
 const promotionsService = require("../services/promotionsService");
 const embeds = require("../embeds");
+const config = require("../config");
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -57,7 +58,7 @@ module.exports = {
         .addSubcommand(sub =>
             sub
                 .setName("consultar")
-                .setDescription("Consulta el estado institucional de una solicitud de ascenso")
+                .setDescription("Consulta una solicitud de ascenso (y permite gestionarla si está pendiente)")
                 .addUserOption(opt =>
                     opt
                         .setName("usuario")
@@ -70,6 +71,12 @@ module.exports = {
                         .setDescription("Número de radicado de la solicitud")
                         .setRequired(false)
                 )
+        )
+        // 5. LISTAR Y LLAMAR PENDIENTES A GESTIÓN
+        .addSubcommand(sub =>
+            sub
+                .setName("pendientes")
+                .setDescription("Lista todas las solicitudes de ascenso pendientes para gestionarlas al instante")
         ),
 
     async execute(bot, interaction) {
@@ -194,8 +201,60 @@ module.exports = {
                 const { resolveMemberRank } = require("../../../core/identity");
                 const resolvedRank = member ? resolveMemberRank(member) : null;
 
-                const { embed } = embeds.buildDispatchEmbed(request, resolvedRank);
-                return await interaction.editReply({ embeds: [embed] });
+                const { embed, components } = embeds.buildDispatchEmbed(request, resolvedRank);
+
+                let canManage = coreConfig.isGeneral(interaction.member);
+                if (!canManage) {
+                    const authManage = await permissionManager.canExecute(interaction.member, "ascensos_gestionar", { guild: interaction.guild });
+                    canManage = authManage.ok;
+                }
+
+                return await interaction.editReply({
+                    embeds: [embed],
+                    components: (request.status === "PENDIENTE" && canManage) ? components : []
+                });
+            }
+
+            // ========================================================
+            // 5. SUBCOMANDO: PENDIENTES (LLAMAR A GESTIÓN)
+            // ========================================================
+            if (subcmd === "pendientes") {
+                await interaction.deferReply({ ephemeral: true });
+
+                const pending = await db.all(
+                    "SELECT * FROM promotion_requests WHERE status = 'PENDIENTE' ORDER BY id DESC LIMIT 25"
+                );
+
+                if (!pending.length) {
+                    return await interaction.editReply({
+                        content: "✅ No hay solicitudes de ascenso pendientes en este momento."
+                    });
+                }
+
+                const embed = new EmbedBuilder()
+                    .setColor(config.colors.warning)
+                    .setTitle("📋 SOLICITUDES DE ASCENSO PENDIENTES")
+                    .setDescription(
+                        `Hay **${pending.length}** solicitud(es) esperando revisión.\n` +
+                        `Selecciona una en el menú inferior para abrir sus controles de **Gestionar Ascenso / Rechazar**:\n\n` +
+                        pending.map(r => `• **#${r.id}** — <@${r.user_id}> ➔ **${r.claimed_rank}** *(Autorizó: ${r.authorized_by})*`).join("\n")
+                    )
+                    .setFooter({ text: "Sistema de Ascensos • Estado Mayor" })
+                    .setTimestamp();
+
+                const select = new StringSelectMenuBuilder()
+                    .setCustomId("PROMO_PICK_PENDING")
+                    .setPlaceholder("Selecciona una solicitud pendiente para gestionar...")
+                    .addOptions(
+                        pending.map(r => ({
+                            label: `#${r.id} — ${r.user_tag || r.user_id} (${r.claimed_rank})`.slice(0, 100),
+                            description: `Ceremonia: ${r.ceremony_date} | Por: ${r.authorized_by}`.slice(0, 100),
+                            value: String(r.id)
+                        }))
+                    );
+
+                const row = new ActionRowBuilder().addComponents(select);
+                return await interaction.editReply({ embeds: [embed], components: [row] });
             }
 
         } catch (err) {

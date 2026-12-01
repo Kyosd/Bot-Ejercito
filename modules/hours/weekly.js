@@ -285,14 +285,14 @@ module.exports = {
             disciplineDesc = data.activeWarnings.map(w => {
                 const isCourt = data.courtMartials.some(c => c.user_id === w.soldier_id);
                 const tagStatus = isCourt ? "🔴 `SUSPENDIDO / CORTE MARCIAL`" : "⚠️ `Activa`";
-                return `• <@${w.soldier_id}> — **${w.warnings}/3 advertencias** (${tagStatus})`;
+                return `• <@${w.soldier_id}> — **${w.warnings}/4 advertencias** (${tagStatus})`;
             }).join("\n");
         }
 
         let weekSanctionsDesc = "*Sin sanciones aplicadas durante la semana.*";
         if (data.weekSanctions.length > 0) {
             weekSanctionsDesc = data.weekSanctions.slice(0, 10).map(s => {
-                return `• <@${s.soldier_id}> — Adv \`${s.warning_number}/3\`: *${s.reason}* (por <@${s.issued_by}>)`;
+                return `• <@${s.soldier_id}> — Adv \`${s.warning_number}/4\`: *${s.reason}* (por <@${s.issued_by}>)`;
             }).join("\n");
         }
 

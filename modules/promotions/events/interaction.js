@@ -195,8 +195,37 @@ module.exports = {
             }
 
             // ========================================================
-            // 2. INTERACCIONES DE MENÚS DESPLEGABLES (ROLES)
+            // 2. INTERACCIONES DE MENÚS DESPLEGABLES (ROLES / PENDIENTES)
             // ========================================================
+            if (interaction.isStringSelectMenu() && interaction.customId === "PROMO_PICK_PENDING") {
+                const canManage = await checkManagePermission(interaction.member, interaction.guild);
+                if (!canManage) {
+                    return await interaction.reply({
+                        content: "<:forbidden:1568246186702274733> No dispones de permisos para gestionar ascensos.",
+                        ephemeral: true
+                    });
+                }
+
+                const requestId = parseInt(interaction.values[0], 10);
+                const request = await promotionsService.getRequestById(bot.db, requestId);
+                if (!request) {
+                    return await interaction.reply({
+                        content: "<:forbidden:1568246186702274733> La solicitud no fue encontrada.",
+                        ephemeral: true
+                    });
+                }
+
+                const targetMember = await interaction.guild.members.fetch(request.user_id).catch(() => null);
+                const resolvedRank = targetMember ? resolveMemberRank(targetMember) : null;
+                const { embed, components } = embeds.buildDispatchEmbed(request, resolvedRank);
+
+                return await interaction.reply({
+                    embeds: [embed],
+                    components: request.status === "PENDIENTE" ? components : [],
+                    ephemeral: true
+                });
+            }
+
             if (interaction.isRoleSelectMenu()) {
                 const customId = interaction.customId;
 

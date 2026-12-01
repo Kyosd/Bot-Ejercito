@@ -50,7 +50,14 @@ function resolveFeatureKey(interaction) {
         if (sub === "ventana") return "ascensos_ventana";
         if (sub === "canal") return "ascensos_canal";
         if (sub === "consultar") return "ascensos_consultar";
+        if (sub === "pendientes") return "ascensos_gestionar";
         return "ascensos";
+    }
+
+    if (name === "verificacion") {
+        if (sub === "limpiar") return "verificacion_limpiar";
+        if (sub === "canal-hilos") return "verificacion_canal_hilos";
+        return "verificacionpanel";
     }
 
     if (name === "sancionar") {
@@ -66,7 +73,7 @@ function resolveFeatureKey(interaction) {
     }
 
     if (name === "ticket") {
-        if (["add", "remove", "claim"].includes(sub)) return "ticket_manage";
+        if (["add", "remove", "claim", "rename"].includes(sub)) return "ticket_manage";
         if (["close", "transcript"].includes(sub)) return "ticket_user";
         return "ticket_manage";
     }

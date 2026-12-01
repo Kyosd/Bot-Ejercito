@@ -105,12 +105,12 @@ module.exports = {
                 "Última advertencia anulada (historial preservado) y roles sincronizados"
             );
 
-            if (remaining < 3) {
+            if (remaining < 4) {
                 await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
             }
 
             return interaction.update({
-                content: `✅ Última advertencia anulada (historial conservado). Advertencias activas de <@${soldierId}>: **${remaining}/3**`,
+                content: `✅ Última advertencia anulada (historial conservado). Advertencias activas de <@${soldierId}>: **${remaining}/4**`,
                 components: []
             });
         }

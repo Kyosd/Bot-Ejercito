@@ -44,6 +44,16 @@ module.exports = {
         .addSubcommand(sub =>
             sub.setName("transcript")
                 .setDescription("Genera y descarga la transcripción actual del ticket")
+        )
+        .addSubcommand(sub =>
+            sub.setName("rename")
+                .setDescription("Renombra el canal del ticket actual")
+                .addStringOption(opt =>
+                    opt.setName("nombre")
+                        .setDescription("Nuevo nombre para el canal del ticket")
+                        .setRequired(true)
+                        .setMaxLength(90)
+                )
         ),
 
     async execute(bot, interaction) {
@@ -59,7 +69,7 @@ module.exports = {
         }
 
         if (sub === "add") {
-            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
+            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage", { guild: interaction.guild });
             if (!auth.ok) {
                 return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede añadir miembros al ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
             }
@@ -68,12 +78,17 @@ module.exports = {
         }
 
         if (sub === "remove") {
-            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage");
+            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage", { guild: interaction.guild });
             if (!auth.ok) {
                 return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede expulsar miembros del ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
             }
             const target = interaction.options.getUser("usuario");
             return service.removeUser(bot, interaction, target);
+        }
+
+        if (sub === "rename") {
+            const newName = interaction.options.getString("nombre");
+            return service.renameTicket(bot, interaction, newName);
         }
 
         if (sub === "transcript") {

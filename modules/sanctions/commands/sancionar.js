@@ -35,7 +35,7 @@ module.exports = {
                         .setDescription("Nivel de la falta según el escalafón disciplinario")
                         .setRequired(true)
                         .addChoices(
-                            { name: "1. Llamado de Atención (Preventivo, 0/3, multa hasta 20%)", value: "LLAMADO" },
+                            { name: "1. Llamado de Atención (Cuenta 1/4 sin ser 1/3, multa hasta 20%)", value: "LLAMADO" },
                             { name: "2. 1/3 Advertencia (Falta Leve, multa hasta 40%)", value: "ADV_1" },
                             { name: "3. 2/3 Advertencia (Falta Moderada, multa hasta 50%, obs. 1 sem)", value: "ADV_2" },
                             { name: "4. 3/3 Advertencia (Falta Grave, multa hasta 100%, Expulsión y Cúpula)", value: "ADV_3" }
@@ -216,7 +216,7 @@ module.exports = {
 
             if (result.alreadyAtLimit) {
                 return interaction.editReply({
-                    content: `ℹ️ ${soldierTag} ya alcanzó **3/3 advertencias** y se encuentra actualmente dado de **BAJA** institucional.`
+                    content: `ℹ️ ${soldierTag} ya alcanzó **4/4 advertencias** y se encuentra actualmente dado de **BAJA** institucional.`
                 });
             }
 
@@ -295,9 +295,7 @@ module.exports = {
             );
 
             let confirmationMsg = `<:check:1563959567191244892> **${levelDef.name} aplicada exitosamente a ${soldierTag}.**\n`;
-            if (levelDef.isWarning) {
-                confirmationMsg += `• **Acumulación de advertencias:** \`${result.newWarning}/3\`\n`;
-            }
+            confirmationMsg += `• **Acumulación de advertencias:** \`${result.newWarning}/4\`\n`;
             if (result.finePercentage > 0) {
                 confirmationMsg += `• **Multa económica:** **${result.finePercentage}%**\n`;
             }

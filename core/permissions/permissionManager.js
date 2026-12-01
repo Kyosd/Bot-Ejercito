@@ -94,6 +94,9 @@ const FEATURE_PARENT_MAP = {
     // Verificación
     "verify_decision": "verificacionpanel",
     "verify_request": "verificacionpanel",
+    "verificacion_limpiar": "verificacionpanel",
+    "verificacion_canal_hilos": "verificacionpanel",
+    "verificacion": "verificacionpanel",
 
     // Abastecimientos
     "abastecer_otro": "abastecer"

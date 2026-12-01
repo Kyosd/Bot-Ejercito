@@ -476,81 +476,7 @@ class Database {
             );
         `);
 
-                // 10. SISTEMA DE RECLUTAMIENTO, FORMULARIOS Y GESTI?N DE CITAS
-        await this.exec(`
-            CREATE TABLE IF NOT EXISTS recruitment_processes (
-                id ${pkAuto},
-                user_id TEXT NOT NULL,
-                ticket_id TEXT NOT NULL,
-                status TEXT DEFAULT 'PENDIENTE_DE_INICIO',
-                current_phase INTEGER DEFAULT 1,
-                started_by TEXT DEFAULT NULL,
-                started_at ${intBig} DEFAULT NULL,
-                completed_at ${intBig} DEFAULT NULL,
-                final_decision TEXT DEFAULT NULL,
-                final_decision_by TEXT DEFAULT NULL,
-                final_decision_at ${intBig} DEFAULT NULL,
-                final_notes TEXT DEFAULT NULL,
-                created_at ${intBig} NOT NULL,
-                updated_at ${intBig} NOT NULL
-            );
-        `);
-
-        await this.exec(`
-            CREATE TABLE IF NOT EXISTS recruitment_stages (
-                id ${pkAuto},
-                process_id INTEGER NOT NULL,
-                phase INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'PENDIENTE',
-                form_responses TEXT DEFAULT '[]',
-                submitted_at ${intBig} DEFAULT NULL,
-                citas_channel_id TEXT DEFAULT NULL,
-                citas_message_id TEXT DEFAULT NULL,
-                appointment_id INTEGER DEFAULT NULL,
-                created_at ${intBig} NOT NULL,
-                updated_at ${intBig} NOT NULL,
-                UNIQUE (process_id, phase)
-            );
-        `);
-
-        await this.exec(`
-            CREATE TABLE IF NOT EXISTS recruitment_appointments (
-                id ${pkAuto},
-                stage_id INTEGER NOT NULL,
-                process_id INTEGER NOT NULL,
-                user_id TEXT NOT NULL,
-                phase INTEGER NOT NULL,
-                date_text TEXT NOT NULL,
-                time_text TEXT NOT NULL,
-                instructor_id TEXT NOT NULL,
-                instructor_name TEXT NOT NULL,
-                location TEXT NOT NULL,
-                notes TEXT DEFAULT NULL,
-                status TEXT DEFAULT 'CITA_ASIGNADA',
-                created_by TEXT NOT NULL,
-                created_at ${intBig} NOT NULL,
-                updated_at ${intBig} NOT NULL
-            );
-        `);
-
-        await this.exec(`
-            CREATE TABLE IF NOT EXISTS recruitment_appointment_history (
-                id ${pkAuto},
-                appointment_id INTEGER NOT NULL,
-                action TEXT NOT NULL,
-                actor_id TEXT NOT NULL,
-                actor_name TEXT NOT NULL,
-                previous_date TEXT DEFAULT NULL,
-                previous_time TEXT DEFAULT NULL,
-                new_date TEXT DEFAULT NULL,
-                new_time TEXT DEFAULT NULL,
-                reason TEXT DEFAULT NULL,
-                notes TEXT DEFAULT NULL,
-                created_at ${intBig} NOT NULL
-            );
-        `);
-
-                // 11. SISTEMA CENTRALIZADO DE PERMISOS Y AUDITORÍA
+        // 11. SISTEMA CENTRALIZADO DE PERMISOS Y AUDITORÍA
         await this.exec(`
             CREATE TABLE IF NOT EXISTS permissions_config (
                 id ${pkAuto},
@@ -583,18 +509,52 @@ class Database {
         `);
 
         // 13. MÓDULO DE RECLUTAMIENTO, FORMULARIOS Y GESTIÓN DE CITAS
-        // Sincronizar esquemas (si existían tablas antiguas vacías, actualizar estructura)
+        // Sincronizar esquemas tanto en PostgreSQL como en SQLite (reemplazar tablas legadas obsoletas)
         try {
-            const procCols = await this.all("PRAGMA table_info(recruitment_processes);");
-            if (procCols && procCols.length > 0 && !procCols.some(c => c.name === "applicant_id")) {
-                const count = await this.get("SELECT COUNT(*) as cnt FROM recruitment_processes;");
-                if (!count || count.cnt === 0) {
+            const getTableColumns = async (tableName) => {
+                if (isPg) {
+                    const cols = await this.all(
+                        "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ?",
+                        [tableName]
+                    );
+                    return cols.map(c => c.name);
+                }
+                const cols = await this.all(`PRAGMA table_info(${tableName});`);
+                return (cols || []).map(c => c.name);
+            };
+
+            const procCols = await getTableColumns("recruitment_processes");
+            const apptCols = await getTableColumns("recruitment_appointments");
+
+            const procNeedsRebuild = procCols.length > 0 && !procCols.includes("applicant_id");
+            const apptNeedsRebuild = apptCols.length > 0 && !apptCols.includes("submission_id");
+
+            if (procNeedsRebuild || apptNeedsRebuild) {
+                const countRow = await this.get("SELECT COUNT(*) AS cnt FROM recruitment_processes;").catch(() => ({ cnt: 0 }));
+                const cnt = Number(countRow?.cnt || 0);
+                if (cnt === 0) {
+                    await this.exec("DROP TABLE IF EXISTS recruitment_appointment_logs;");
                     await this.exec("DROP TABLE IF EXISTS recruitment_appointments;");
                     await this.exec("DROP TABLE IF EXISTS recruitment_phase_submissions;");
                     await this.exec("DROP TABLE IF EXISTS recruitment_processes;");
+                } else if (procNeedsRebuild) {
+                    const alters = [
+                        "ALTER TABLE recruitment_processes ADD COLUMN channel_id TEXT DEFAULT ''",
+                        "ALTER TABLE recruitment_processes ADD COLUMN applicant_id TEXT DEFAULT ''",
+                        "ALTER TABLE recruitment_processes ADD COLUMN applicant_tag TEXT DEFAULT ''",
+                        "ALTER TABLE recruitment_processes ADD COLUMN created_by TEXT DEFAULT ''",
+                        `ALTER TABLE recruitment_processes ADD COLUMN closed_at ${intBig} DEFAULT NULL`,
+                        "ALTER TABLE recruitment_processes ADD COLUMN closed_by TEXT DEFAULT NULL",
+                        "ALTER TABLE recruitment_processes ADD COLUMN close_reason TEXT DEFAULT NULL"
+                    ];
+                    for (const sql of alters) {
+                        try { await this.exec(sql); } catch (_) {}
+                    }
                 }
             }
-        } catch (_) {}
+        } catch (err) {
+            console.warn("[DATABASE] Aviso sincronizando tablas de reclutamiento:", err.message);
+        }
 
         await this.exec(`
             CREATE TABLE IF NOT EXISTS recruitment_processes (

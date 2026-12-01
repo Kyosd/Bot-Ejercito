@@ -24,9 +24,15 @@ module.exports = {
             }
         } catch (err) {
             console.error("[verify] Error de interacción:", err);
-            if (!interaction.replied && !interaction.deferred) {
+            const errMsg = `<:forbidden:1568246186702274733> Error en el sistema de verificación: ${err.message || "Error inesperado."}`;
+            if (interaction.deferred || interaction.replied) {
+                await interaction.followUp({
+                    content: errMsg,
+                    ephemeral: true
+                }).catch(() => null);
+            } else {
                 await interaction.reply({
-                    content: "Ocurrió un error en el sistema de verificación.",
+                    content: errMsg,
                     ephemeral: true
                 }).catch(() => null);
             }

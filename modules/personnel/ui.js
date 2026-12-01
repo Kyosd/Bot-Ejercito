@@ -161,7 +161,7 @@ module.exports = {
                 `**Fecha de ingreso:** ${formatDateShort(snapshot.joinedAt)}\n` +
                 `**Rol @EjercitoNacional:** ${snapshot.hasFactionRole ? "✅ Presente" : "❌ Ausente"}\n` +
                 `**Estado institucional:** \`${snapshot.institutionalStatus}\`\n` +
-                `**Advertencias activas:** \`${snapshot.warnings}/3\`\n` +
+                `**Advertencias activas:** \`${snapshot.warnings}/4\`\n` +
                 `**Veto institucional:** ${vetoText}`
             )
             .setFooter({ text: "Comando de Personal • Gestión Individual" })
@@ -277,7 +277,7 @@ module.exports = {
 
         const sanctionLines = sanctions.length
             ? sanctions.slice(0, 8).map(s => {
-                const kind = s.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${s.warning_number}/3`;
+                const kind = s.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${s.warning_number}/4`;
                 const statusTag = s.status === "REVOKED" ? " [ANULADA]" : "";
                 return `• **${kind}${statusTag}** — ${s.reason} (<t:${Math.floor(Number(s.timestamp) / 1000)}:d>)`;
             }).join("\n")

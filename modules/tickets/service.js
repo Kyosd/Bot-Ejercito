@@ -625,5 +625,42 @@ module.exports = {
         return interaction.reply({
             content: `🚪 <@${targetUser.id}> ha sido removido del ticket.`
         });
+    },
+
+    async renameTicket(bot, interaction, rawName) {
+        const channel = interaction.channel;
+        const db = bot.db;
+
+        const ticket = await db.get("SELECT * FROM tickets WHERE channel_id = ?", [channel.id]);
+        if (!ticket) {
+            return interaction.reply({
+                content: "Este comando solo puede ejecutarse dentro de un canal de ticket.",
+                ephemeral: true
+            });
+        }
+
+        const cleanName = String(rawName || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9\-_ ]/g, "")
+            .trim()
+            .replace(/\s+/g, "-")
+            .replace(/-+/g, "-")
+            .slice(0, 95);
+
+        if (!cleanName) {
+            return interaction.reply({
+                content: "<:forbidden:1568246186702274733> El nombre ingresado no es válido para un canal de Discord.",
+                ephemeral: true
+            });
+        }
+
+        await interaction.deferReply({ ephemeral: false });
+        await channel.setName(cleanName, `Ticket renombrado por ${interaction.user.tag}`);
+
+        return interaction.editReply({
+            content: `✏️ El nombre del ticket ha sido actualizado a **#${cleanName}** por <@${interaction.user.id}>.`
+        });
     }
 };
