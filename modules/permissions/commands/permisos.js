@@ -3,7 +3,7 @@
 
 const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
-const { CATEGORIES, permissionManager } = require("../../../core/permissions");
+const { CATEGORIES, permissionManager, diagnoseDiscordVisibility } = require("../../../core/permissions");
 const ui = require("../ui");
 
 module.exports = {
@@ -232,8 +232,16 @@ module.exports = {
 
             const targetMember = await interaction.guild.members.fetch({ user: targetUser.id, force: true }).catch(() => targetUser);
             const explain = await permissionManager.explainPermission(targetMember, cfg.feature_key, { guild: interaction.guild });
+            const discordDiag = await diagnoseDiscordVisibility({
+                client: bot.client,
+                guild: interaction.guild,
+                channel: interaction.channel,
+                member: targetMember,
+                commandName: cfg.feature_key
+            }).catch(() => null);
+
             return interaction.reply({
-                embeds: [ui.buildTestResult(targetUser, explain, interaction.guild)],
+                embeds: [ui.buildTestResult(targetUser, explain, interaction.guild, discordDiag)],
                 ephemeral: true
             });
         }

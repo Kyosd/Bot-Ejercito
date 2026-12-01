@@ -3,6 +3,7 @@
 
 const permissionManager = require("./permissionManager");
 const permissionMiddleware = require("./permissionMiddleware");
+const { diagnoseDiscordVisibility } = require("./discordDiagnostics");
 const {
     CATEGORIES,
     PUBLIC_FEATURES,
@@ -14,6 +15,7 @@ const {
 module.exports = {
     permissionManager,
     permissionMiddleware,
+    diagnoseDiscordVisibility,
     CATEGORIES,
     PUBLIC_FEATURES,
     DEFAULT_PERMISSIONS,

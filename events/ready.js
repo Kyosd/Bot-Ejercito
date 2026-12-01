@@ -66,6 +66,14 @@ module.exports = {
                     { body: [] }
                 ).catch(() => null);
                 console.log(`[SLASH] ${body.length} comandos de servidor registrados correctamente.`);
+
+                try {
+                    const guild = bot.client.guilds.cache.get(config.guildId) || await bot.client.guilds.fetch(config.guildId).catch(() => null);
+                    const overwrites = await guild?.commands?.permissions?.fetch({}).catch(() => null);
+                    if (overwrites && overwrites.size > 0) {
+                        console.warn(`[SLASH INTEGRATIONS] ⚠️ Detectadas ${overwrites.size} regla(s) manual(es) en Ajustes del Servidor -> Integraciones que podrían ocultar comandos a soldados.`);
+                    }
+                } catch (_) {}
             } else {
                 await rest.put(
                     Routes.applicationCommands(config.clientId),

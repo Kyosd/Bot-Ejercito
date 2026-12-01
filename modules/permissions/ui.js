@@ -251,10 +251,13 @@ function buildFeatureDetail(permissionManager, cfg) {
     };
 }
 
-function buildTestResult(user, explain, guild = null) {
-    const color = explain.allowed
+function buildTestResult(user, explain, guild = null, discordDiag = null) {
+    const hasDiscordBlock = Boolean(
+        discordDiag && (!discordDiag.guildUseAppCmds || !discordDiag.channelUseAppCmds || discordDiag.integrationBlocked)
+    );
+    const color = (explain.allowed && !hasDiscordBlock)
         ? (coreConfig.colors?.success || "#4b8b3b")
-        : (coreConfig.colors?.danger || "#8b1e1e");
+        : (hasDiscordBlock ? (coreConfig.colors?.warning || "#c29d2a") : (coreConfig.colors?.danger || "#8b1e1e"));
 
     const rolesCount = explain.roleIds?.length || 0;
     const roleMentions = rolesCount > 0
@@ -265,9 +268,24 @@ function buildTestResult(user, explain, guild = null) {
         ? explain.configuredRoles.map(r => `<@&${r}>`).join(", ")
         : "*Ninguno configurado*";
 
+    let discordStatusText = "✅ Sin bloqueos nativos detectados en Discord.";
+    if (discordDiag) {
+        if (discordDiag.warnings.length > 0) {
+            discordStatusText = discordDiag.warnings.map(w => `⚠️ ${w}`).join("\n");
+        } else if (discordDiag.integrationOverridesCount > 0) {
+            discordStatusText = `✅ "Usar comandos de aplicación" activo.\nℹ️ Hay ${discordDiag.integrationOverridesCount} regla(s) manual(es) en Integraciones del servidor (ninguna bloquea a este usuario aquí).`;
+        } else {
+            discordStatusText = "✅ \"Usar comandos de aplicación\" activo en roles y canal, y sin restricciones en Integraciones.";
+        }
+    }
+
     const embed = new EmbedBuilder()
         .setColor(color)
-        .setTitle(explain.allowed ? "✅ Diagnóstico: ACCESO PERMITIDO" : "⛔ Diagnóstico: ACCESO DENEGADO")
+        .setTitle(
+            hasDiscordBlock
+                ? "⚠️ Permitido en Bot, pero BLOQUEADO por Discord"
+                : (explain.allowed ? "✅ Diagnóstico: ACCESO PERMITIDO" : "⛔ Diagnóstico: ACCESO DENEGADO")
+        )
         .setDescription(`Evaluación de permisos para <@${user.id}> en el comando **${explain.featureName || explain.canonicalKey}**`)
         .addFields(
             { name: "Clave evaluada / canónica", value: `\`${explain.featureKey}\` ➔ \`${explain.canonicalKey}\``, inline: true },
@@ -276,7 +294,8 @@ function buildTestResult(user, explain, guild = null) {
             { name: "Categoría actual", value: CATEGORY_LABELS[explain.category] || explain.category || "N/A", inline: false },
             { name: "Roles permitidos en el comando", value: configuredRoles.slice(0, 1024), inline: false },
             { name: "Roles detectados en el usuario", value: roleMentions.slice(0, 1024), inline: false },
-            { name: "Motivo exacto", value: explain.reason || "Sin detalle", inline: false }
+            { name: "Motivo exacto (Bot)", value: explain.reason || "Sin detalle", inline: false },
+            { name: "Visibilidad nativa en Discord (/)", value: discordStatusText.slice(0, 1024), inline: false }
         )
         .setTimestamp();
 
