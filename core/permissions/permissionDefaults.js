@@ -1,556 +1,353 @@
 // core/permissions/permissionDefaults.js
 "use strict";
 
+/**
+ * Categorías oficiales de acceso del sistema militar (V2 — Modelo Unificado):
+ *
+ * - OPEN:               Público / Tropa general. Todo miembro puede ejecutarlo.
+ * - ROLE_SCOPED:        Controlado por roles o usuarios asignados (+ Alto Mando / Admin siempre autorizado).
+ * - ADMIN_RESTRICTED:   Restringido al Alto Mando / Generales (+ roles/usuarios explícitamente autorizados).
+ */
 const CATEGORIES = {
-    ADMINISTRATIVO: "ADMINISTRATIVO",
-    OPERATIVO: "OPERATIVO",
-    CONSULTA: "CONSULTA",
-    PERSONALIZADO: "PERSONALIZADO"
+    OPEN: "OPEN",
+    ROLE_SCOPED: "ROLE_SCOPED",
+    ADMIN_RESTRICTED: "ADMIN_RESTRICTED"
 };
 
 /**
- * Definición central de todas las funcionalidades, comandos y módulos del bot.
- * Sirve como fallback seguro y como plantilla de inicialización en la base de datos.
+ * Funciones públicas/de consulta/auto-servicio que SIEMPRE están abiertas a todo el servidor
+ * y no saturan la matriz de administración de permisos.
  */
-const DEFAULT_PERMISSIONS = {
+const PUBLIC_FEATURES = new Set([
+    "reclutamiento_estado",
+    "cita_consultar",
+    "ascensos_consultar",
+    "ascensos_solicitar",
+    "verify_request",
+    "ticket_user",
+    "tactical_rsvp",
+    "recruit_applicant"
+]);
+
+/**
+ * Definición canónica unificada de comandos y capacidades del bot (18 entradas en 1 sola vista).
+ * Cada entrada unifica su comando principal, subcomandos administrativos y botones interactivos.
+ */
+const DEFAULT_PERMISSIONS = [
     // ========================================================
-    // MÓDULO: PERMISSIONS
+    // COMANDOS / CAPACIDADES ADMINISTRATIVAS (CONFIGURABLES)
     // ========================================================
-    "permisos": {
-        module: "permissions",
-        name: "Administración de Permisos",
-        description: "Consultar, probar y configurar roles y accesos del bot",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],   // Por defecto Mando y Administradores de Discord
+    {
+        feature_key: "reclutamiento",
+        module_name: "recruitment",
+        name: "/reclutamiento — Gestión de Reclutamiento",
+        description: "Iniciar procesos, habilitar fases 2 y 3, cancelar, finalizar y configurar canal de citas.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "reclutamiento_iniciar",
+            "reclutamiento_fase",
+            "reclutamiento_cancelar",
+            "reclutamiento_finalizar",
+            "reclutamiento_canal_citas",
+            "recruitment_manage",
+            "RECRUIT_MANAGE"
+        ]
+    },
+    {
+        feature_key: "cita",
+        module_name: "recruitment",
+        name: "/cita — Agenda e Instructores",
+        description: "Listar agenda, tomar/agendar, concluir y cancelar citas de instrucción militar.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "cita_listar",
+            "cita_agendar",
+            "cita_concluir",
+            "cita_cancelar",
+            "recruitment_appointment_manage",
+            "RECRUIT_APPT_MANAGE"
+        ]
+    },
+    {
+        feature_key: "sancionar",
+        module_name: "sanctions",
+        name: "/sancionar — Sanciones y Roles",
+        description: "Aplicar, consultar historial, retirar sanciones, configurar roles y gestionar paneles disciplinarios.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "sancionar_aplicar",
+            "sancionar_historial",
+            "sancionar_quitar",
+            "sancionar_roles",
+            "sanctions_manage"
+        ]
+    },
+    {
+        feature_key: "ascensos",
+        module_name: "promotions",
+        name: "/ascensos — Gestión de Ascensos",
+        description: "Desplegar panel, abrir/cerrar ventana, vincular canal, ver pendientes y aprobar/rechazar ascensos.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "ascensos_panel",
+            "ascensos_ventana",
+            "ascensos_canal",
+            "ascensos_pendientes",
+            "ascensos_gestionar",
+            "promotions_manage"
+        ]
+    },
+    {
+        feature_key: "personal",
+        module_name: "personnel",
+        name: "/personal — Administración de Personal",
+        description: "Gestionar personal, listar, consultar fichas, historial, aplicar bajas y gestionar vetos.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "personal_gestionar",
+            "personal_consultar",
+            "personal_listar",
+            "personal_historial",
+            "personal_baja",
+            "personal_veto",
+            "personal_quitar_veto",
+            "personnel_manage"
+        ]
+    },
+    {
+        feature_key: "verificacion",
+        module_name: "verify",
+        name: "/verificacion y /verificacionpanel — Verificaciones",
+        description: "Publicar panel, limpiar verificaciones, fijar canal de hilos y aprobar/rechazar solicitudes.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "verificacionpanel",
+            "verificacion_limpiar",
+            "verificacion_canal_hilos",
+            "verificacion_estado",
+            "verify_decision",
+            "verify_panel",
+            "verify_manage"
+        ]
+    },
+    {
+        feature_key: "tickets",
+        module_name: "tickets",
+        name: "Tickets (/ticket, /panel, /ticketpanel, /crearticketseccion)",
+        description: "Crear/administrar paneles y secciones, reclamar, añadir, remover, renombrar y transcribir tickets.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "ticket",
+            "ticket_manage",
+            "panel",
+            "ticketpanel",
+            "crearticketseccion",
+            "tickets_manage"
+        ]
+    },
+    {
+        feature_key: "horas_admin",
+        module_name: "hours",
+        name: "Horas Mando y /backup — Administración de Servicio",
+        description: "Panel de mando táctico de horas (ajustes, cierres, bloqueos) y generación de /backup.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: [
+            "backup",
+            "hours_manage",
+            "horas_panel_admin"
+        ]
+    },
+    {
+        feature_key: "ausenciaspanel",
+        module_name: "absences",
+        name: "/ausenciaspanel — Panel de Ausencias",
+        description: "Desplegar el panel público interactivo de reporte de ausencias militares.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: ["absences_panel"]
+    },
+    {
+        feature_key: "sendcenter",
+        module_name: "sendCenter",
+        name: "/sendcenter — Centro de Comunicados",
+        description: "Redactar y enviar comunicados oficiales mediante el asistente de /sendcenter.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: ["SEND_CENTER"]
+    },
+    {
+        feature_key: "abastecer_otro",
+        module_name: "supplies",
+        name: "/abastecer (Terceros) — Abastecer a Otros",
+        description: "Registrar entregas de abastecimiento en nombre de otro efectivo militar.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
+    },
+    {
+        feature_key: "tactical_deploy",
+        module_name: "tactical",
+        name: "Alertas Tácticas (Botón de Despliegue)",
+        description: "Activar botones de alerta táctica y despliegue operacional.",
+        category: CATEGORIES.ROLE_SCOPED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
+    },
+    {
+        feature_key: "permisos",
+        module_name: "permissions",
+        name: "/permisos — Gestor de Permisos",
+        description: "Administrar permisos por rol, por comando y por usuario en todo el sistema.",
+        category: CATEGORIES.ADMIN_RESTRICTED,
+        allowed_roles: [],
+        allowed_users: [],
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: ["PERM_ADMIN"]
     },
 
     // ========================================================
-    // MÓDULO: ARRESTS (Operativo)
+    // FUNCIONES PÚBLICAS / TROPA GENERAL (ABIERTAS POR DEFECTO)
     // ========================================================
-    "arresto": {
-        module: "arrests",
-        name: "Registrar Arresto Civil",
-        description: "Asentar procedimiento de arresto de infractores con pruebas",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [], // Abierto a todos los integrantes activos
-        allowed_users: [],
-        require_institutional_role: false, // Requiere @EjercitoNacional
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: SUPPLIES (Operativo / Administrativo)
-    // ========================================================
-    "abastecer": {
-        module: "supplies",
-        name: "Registrar Abastecimiento Propio",
-        description: "Registrar cargas logísticas de patrulla realizadas por el soldado",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [], // Abierto a todos los integrantes activos
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "abastecer_otro": {
-        module: "supplies",
-        name: "Registrar Abastecimiento de Terceros",
-        description: "Permite asentar abastecimientos en nombre de otro efectivo",
-        category: CATEGORIES.ADMINISTRATIVO, // Por defecto Mando; configurable a suboficiales o roles operativos desde Discord
-        allowed_roles: [], // Configurable a roles operativos o Mando
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: HOURS (Operativo / Administrativo / Consulta)
-    // ========================================================
-    "horas": {
-        module: "hours",
-        name: "Control de Guardia y Turno de Horas",
-        description: "Iniciar, pausar y finalizar servicio militar en el panel en vivo",
-        category: CATEGORIES.OPERATIVO,
+    {
+        feature_key: "horas",
+        module_name: "hours",
+        name: "/horas — Servicio Activo y Consulta",
+        description: "Iniciar/pausar/cerrar turno en el panel de horas y consultar /horas.",
+        category: CATEGORIES.OPEN,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: ["horas_consultar", "hours_service"]
     },
-    "horas_consultar": {
-        module: "hours",
-        name: "Consultar Horas de Servicio",
-        description: "Comando /horas para ver el tiempo acumulado propio o de otro soldado",
-        category: CATEGORIES.CONSULTA,
+    {
+        feature_key: "expediente",
+        module_name: "profiles",
+        name: "/expediente — Hoja de Vida Militar",
+        description: "Consultar el expediente militar e indicadores personales o de otro soldado.",
+        category: CATEGORIES.OPEN,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
     },
-    "hours_admin": {
-        module: "hours",
-        name: "Panel de Mando de Horas",
-        description: "Administrar turnos de terceros, forzar salidas y gestionar bloqueos",
-        category: CATEGORIES.ADMINISTRATIVO,
+    {
+        feature_key: "arresto",
+        module_name: "arrests",
+        name: "/arresto — Registro de Arrestos",
+        description: "Registrar arrestos y procedimientos disciplinarios.",
+        category: CATEGORIES.OPEN,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
     },
-    "backup": {
-        module: "hours",
-        name: "Copias de Seguridad (Backup)",
-        description: "Comando /backup para generar volcado de seguridad de horas y base de datos",
-        category: CATEGORIES.ADMINISTRATIVO,
+    {
+        feature_key: "abastecer",
+        module_name: "supplies",
+        name: "/abastecer — Abastecimiento Propio",
+        description: "Registrar tus propios reportes de patrullaje y abastecimiento.",
+        category: CATEGORIES.OPEN,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
     },
-
-    // ========================================================
-    // MÓDULO: ABSENCES (Operativo / Administrativo)
-    // ========================================================
-    "ausencias_reportar": {
-        module: "absences",
-        name: "Reportar Ausencia / Inactividad",
-        description: "Solicitar permiso temporal justificado o reincorporarse",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [], // Abierto a todos los integrantes activos
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ausenciaspanel": {
-        module: "absences",
-        name: "Desplegar Panel de Ausencias",
-        description: "Comando /ausenciaspanel para publicar el panel de control de inactividades",
-        category: CATEGORIES.ADMINISTRATIVO,
+    {
+        feature_key: "ausencias_reportar",
+        module_name: "absences",
+        name: "Ausencias — Reportar / Finalizar (Botones)",
+        description: "Permitir a la tropa reportar y cerrar sus propias ausencias desde el panel.",
+        category: CATEGORIES.OPEN,
         allowed_roles: [],
         allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: PROFILES (Consulta)
-    // ========================================================
-    "expediente": {
-        module: "profiles",
-        name: "Consultar Hoja de Vida / Expediente",
-        description: "Comando /expediente para revisar estadísticas, condecoraciones y rango",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: PERSONNEL (Administrativo / Consulta)
-    // ========================================================
-    "personal": {
-        module: "personnel",
-        name: "Administración General de Personal",
-        description: "Acceso al comando /personal y subcomandos institucionales",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "personal_baja": {
-        module: "personnel",
-        name: "Ejecutar Baja Institucional",
-        description: "Dar de baja a un integrante, retirar roles y actualizar expediente",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "personal_veto": {
-        module: "personnel",
-        name: "Aplicar y Retirar Vetos",
-        description: "Imponer vetos temporales o permanentes de ingreso a la facción",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "personal_consultar": {
-        module: "personnel",
-        name: "Consultar Ficha y Listados de Personal",
-        description: "Ver detalles internos, historiales de bajas y filtros de integrantes",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "personal_gestionar": {
-        module: "personnel",
-        name: "Panel de Gestión de Personal",
-        description: "Comando /personal gestionar para abrir la ficha de un militar",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: SANCTIONS (Administrativo)
-    // ========================================================
-    "sancionar": {
-        module: "sanctions",
-        name: "Régimen Disciplinario / Sancionar",
-        description: "Comando /sancionar para aplicar advertencias o llamados de atención",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "sanctions_manage": {
-        module: "sanctions",
-        name: "Gestión de Expedientes Disciplinarios",
-        description: "Anular advertencias, resetear expedientes y consultar auditoría",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "sancionar_roles": {
-        module: "sanctions",
-        name: "Configurar Roles Disciplinarios",
-        description: "Comando /sancionar roles para definir el rol separador y los 4 roles de faltas",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: SENDCENTER (Administrativo)
-    // ========================================================
-    "sendcenter": {
-        module: "sendCenter",
-        name: "Centro de Transmisión Militar",
-        description: "Comando /sendcenter para emitir comunicados oficiales decorados",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: TACTICAL (Administrativo / Operativo)
-    // ========================================================
-    "tactical_deploy": {
-        module: "tactical",
-        name: "Despliegue de Convocatorias Tácticas",
-        description: "Emitir alertas operativas y convocatorias de combate",
-        category: CATEGORIES.ADMINISTRATIVO, // Por defecto Mando; configurable
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "tactical_rsvp": {
-        module: "tactical",
-        name: "Confirmar Asistencia Táctica",
-        description: "Registrar asistencia / retardo a convocatorias tácticas",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: TICKETS (Administrativo / Operativo / Consulta)
-    // ========================================================
-    "panel": {
-        module: "tickets",
-        name: "Administración de Paneles de Atención",
-        description: "Comando /panel para crear, editar y configurar paneles dinámicos",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ticketpanel": {
-        module: "tickets",
-        name: "Desplegar Panel Rápido de Tickets",
-        description: "Comando /ticketpanel para desplegar paneles clásicos",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "crearticketseccion": {
-        module: "tickets",
-        name: "Crear Sección de Tickets",
-        description: "Comando /crearticketseccion para añadir secciones de atención",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ticket": {
-        module: "tickets",
-        name: "Comando General de Tickets",
-        description: "Acceso al comando /ticket para gestionar, reclamar y administrar tickets",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ticket_manage": {
-        module: "tickets",
-        name: "Gestión Operativa de Tickets",
-        description: "Reclamar ticket, añadir miembros y expulsar usuarios de canales de atención",
-        category: CATEGORIES.OPERATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ticket_user": {
-        module: "tickets",
-        name: "Uso Personal de Tickets",
-        description: "Abrir, cerrar o solicitar transcripción de su propio ticket de atención",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: VERIFY (Administrativo / Consulta)
-    // ========================================================
-    "verificacionpanel": {
-        module: "verify",
-        name: "Desplegar Panel de Verificación",
-        description: "Comando /verificacionpanel para publicar el botón de verificación militar",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "verificacion_limpiar": {
-        module: "verify",
-        name: "Limpiar / Borrar Verificaciones",
-        description: "Comando /verificacion limpiar para reiniciar solicitudes y perfiles verificados",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "verificacion_canal_hilos": {
-        module: "verify",
-        name: "Configurar Canal de Hilos de Verificación",
-        description: "Comando /verificacion canal-hilos para establecer el canal o foro de discusiones",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "verify_decision": {
-        module: "verify",
-        name: "Aprobar / Rechazar Verificaciones",
-        description: "Resolver solicitudes de identidad, asignar placas y apodos militares",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "verify_request": {
-        module: "verify",
-        name: "Solicitar Verificación de Identidad",
-        description: "Abrir formulario de verificación militar para aspirantes o nuevos soldados",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: RECRUITMENT (Administrativo / Operativo / Consulta)
-    // ========================================================
-    "reclutamiento": {
-        module: "recruitment",
-        name: "Comando General de Reclutamiento",
-        description: "Acceso al comando /reclutamiento y subcomandos de selección institucional",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "reclutamiento_iniciar": {
-        module: "recruitment",
-        name: "Iniciar Proceso de Reclutamiento",
-        description: "Comando /reclutamiento iniciar para aperturar la fase 1 de un aspirante",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "reclutamiento_fase": {
-        module: "recruitment",
-        name: "Habilitar Fases de Selección",
-        description: "Comando /reclutamiento fase para autorizar el avance a Fase 2 o 3",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "reclutamiento_estado": {
-        module: "recruitment",
-        name: "Consultar Estado de Reclutamiento",
-        description: "Comando /reclutamiento estado para revisar el progreso de un aspirante",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "reclutamiento_cancelar": {
-        module: "recruitment",
-        name: "Cancelar Proceso de Reclutamiento",
-        description: "Comando /reclutamiento cancelar para anular el proceso con motivo",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "reclutamiento_finalizar": {
-        module: "recruitment",
-        name: "Finalizar Proceso de Reclutamiento",
-        description: "Comando /reclutamiento finalizar para emitir dictamen (aprobado/rechazado)",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "cita": {
-        module: "recruitment",
-        name: "Comando General de Citas",
-        description: "Acceso al comando /cita para consultar, listar y agendar citas militares",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "cita_consultar": {
-        module: "recruitment",
-        name: "Consultar Citas de Reclutamiento",
-        description: "Comando /cita consultar para revisar citas agendadas de aspirantes",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "recruitment_appointment_manage": {
-        module: "recruitment",
-        name: "Gestión de Citas (Instructores)",
-        description: "Asignar, aplazar y cancelar citas desde el canal gestion-de-citas",
-        category: CATEGORIES.ADMINISTRATIVO, // Alto Mando y roles de instructores autorizados
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-
-    // ========================================================
-    // MÓDULO: PROMOTIONS (Ascensos Post-Ceremonia)
-    // ========================================================
-    "ascensos": {
-        module: "promotions",
-        name: "Gestión de Ascensos Institucionales",
-        description: "Comando /ascensos para administrar paneles, recepción y acreditación de ascensos",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ascensos_panel": {
-        module: "promotions",
-        name: "Publicar Panel de Solicitud de Ascensos",
-        description: "Comando /ascensos panel para desplegar el botón oficial de solicitud",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ascensos_ventana": {
-        module: "promotions",
-        name: "Control de Ventana de Recepción",
-        description: "Comando /ascensos ventana para abrir o cerrar recepción tras ceremonia",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ascensos_canal": {
-        module: "promotions",
-        name: "Configurar Canal de Despacho",
-        description: "Comando /ascensos canal para fijar el canal donde Alto Mando recibe solicitudes",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ascensos_gestionar": {
-        module: "promotions",
-        name: "Aprobar o Rechazar Ascensos",
-        description: "Botones y controles para aplicar roles y resolver solicitudes de ascenso",
-        category: CATEGORIES.ADMINISTRATIVO,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
-    },
-    "ascensos_consultar": {
-        module: "promotions",
-        name: "Consultar Estado de Solicitud de Ascenso",
-        description: "Comando /ascensos consultar para revisar el trámite de ascenso",
-        category: CATEGORIES.CONSULTA,
-        allowed_roles: [],
-        allowed_users: [],
-        require_institutional_role: false,
-        enabled: true
+        require_institutional_role: 0,
+        enabled: 1,
+        aliases: []
     }
-};
+];
+
+const DEFAULTS_MAP = new Map(DEFAULT_PERMISSIONS.map(p => [p.feature_key, p]));
+const ALIAS_TO_CANONICAL = new Map();
+
+for (const def of DEFAULT_PERMISSIONS) {
+    ALIAS_TO_CANONICAL.set(def.feature_key, def.feature_key);
+    for (const alias of def.aliases || []) {
+        ALIAS_TO_CANONICAL.set(alias, def.feature_key);
+    }
+}
+
+/**
+ * Resuelve cualquier clave (legada, subcomando o botón) hacia su clave canónica unificada.
+ */
+function resolveCanonicalKey(featureKey) {
+    const raw = String(featureKey || "").trim();
+    if (!raw) return "";
+    if (PUBLIC_FEATURES.has(raw)) return raw;
+    if (ALIAS_TO_CANONICAL.has(raw)) return ALIAS_TO_CANONICAL.get(raw);
+    return raw;
+}
+
+function getAllKnownAliases(canonicalKey) {
+    const def = DEFAULTS_MAP.get(canonicalKey);
+    if (!def) return [canonicalKey];
+    return [def.feature_key, ...(def.aliases || [])];
+}
 
 module.exports = {
     CATEGORIES,
-    DEFAULT_PERMISSIONS
+    PUBLIC_FEATURES,
+    DEFAULT_PERMISSIONS,
+    DEFAULTS_MAP,
+    ALIAS_TO_CANONICAL,
+    resolveCanonicalKey,
+    getAllKnownAliases
 };

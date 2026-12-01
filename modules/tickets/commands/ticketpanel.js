@@ -25,14 +25,6 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        const auth = await permissionManager.canExecute(interaction.member, "ticketpanel");
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para desplegar el panel de tickets.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
-
         const targetChannel = interaction.options.getChannel("canal") || interaction.channel;
 
         const options = ticketConfig.categories.map(cat => ({

@@ -4,282 +4,290 @@
 const {
     EmbedBuilder,
     ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle,
     StringSelectMenuBuilder,
     RoleSelectMenuBuilder,
-    UserSelectMenuBuilder
+    UserSelectMenuBuilder,
+    ButtonBuilder,
+    ButtonStyle
 } = require("discord.js");
 
 const coreConfig = require("../../core/config");
-const { CATEGORIES } = require("../../core/permissions/permissionDefaults");
+const { CATEGORIES } = require("../../core/permissions");
 
-function isSnowflake(id) {
-    return /^\d{17,20}$/.test(String(id || "").trim());
+const CATEGORY_LABELS = {
+    [CATEGORIES.OPEN]: "🟢 Público / Tropa General",
+    [CATEGORIES.ROLE_SCOPED]: "🟡 Por Rol o Usuario Asignado",
+    [CATEGORIES.ADMIN_RESTRICTED]: "🔴 Alto Mando / Generales"
+};
+
+function categoryShort(cat) {
+    if (cat === CATEGORIES.OPEN) return "🟢 Público";
+    if (cat === CATEGORIES.ROLE_SCOPED) return "🟡 Por Rol";
+    return "🔴 Alto Mando";
 }
 
-function formatRolesList(roles, inheritedRoles = []) {
-    const own = (roles || []).map(id => `<@&${id}>`);
-    const inh = (inheritedRoles || [])
-        .filter(id => !(roles || []).includes(id))
-        .map(id => `<@&${id}> *(heredado)*`);
-    const combined = [...own, ...inh];
-    if (combined.length === 0) return "*Ninguno asignado*";
-    return combined.join(", ");
+function buildOverview(permissionManager, filterModule = "ALL") {
+    const all = permissionManager.listAllFeatures();
+    const filtered = filterModule && filterModule !== "ALL"
+        ? all.filter(f => f.module_name === filterModule)
+        : all;
+
+    const lines = filtered.map(f => {
+        const stateIcon = f.enabled ? "✅" : "⛔";
+        const cat = categoryShort(f.category);
+        const rolesStr = f.allowed_roles?.length
+            ? f.allowed_roles.slice(0, 4).map(r => `<@&${r}>`).join(" ") + (f.allowed_roles.length > 4 ? ` (+${f.allowed_roles.length - 4})` : "")
+            : "*Ninguno*";
+        const usersStr = f.allowed_users?.length ? ` | 👤 ${f.allowed_users.length}` : "";
+        return `${stateIcon} **\`${f.feature_key}\`** — ${cat}\n┗ Roles: ${rolesStr}${usersStr}`;
+    });
+
+    const embed = new EmbedBuilder()
+        .setColor(coreConfig.colors?.militaryGold || "#d4af37")
+        .setTitle("🔐 Sistema Unificado de Permisos (V2 — Por Rol y Comando)")
+        .setDescription(
+            `Mostrando **${filtered.length}** comando(s) / capacidad(es) configurables (sin paginación).\n` +
+            `• **Opción rápida (Por Rol):** Elige un rol abajo para marcar todos los comandos que ese rol puede usar.\n` +
+            `• **Opción detallada (Por Comando):** Elige un comando para asignar múltiples roles o usuarios.\n\n` +
+            (lines.join("\n").slice(0, 3800) || "*No hay comandos en este módulo.*")
+        )
+        .setFooter({ text: "Sistema V2 • Cualquier rol asignado funciona al instante en todo el comando y sus botones" })
+        .setTimestamp();
+
+    coreConfig.applyInstitutionThumbnail(embed);
+
+    const modules = permissionManager.getModules();
+    const filterRow = new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+            .setCustomId("PERM_FILTER_MODULE")
+            .setPlaceholder("📁 Filtrar por módulo (Opcional)")
+            .addOptions([
+                { label: "Todos los comandos (Vista completa)", value: "ALL", default: filterModule === "ALL" },
+                ...modules.slice(0, 24).map(m => ({
+                    label: `Módulo: ${m}`,
+                    value: m,
+                    default: filterModule === m
+                }))
+            ])
+    );
+
+    const rows = [filterRow];
+
+    if (filtered.length > 0) {
+        const featureSelect = new StringSelectMenuBuilder()
+            .setCustomId("PERM_SELECT_FEATURE")
+            .setPlaceholder("⚙️ Configurar por COMANDO (selecciona uno)...")
+            .addOptions(
+                filtered.slice(0, 25).map(f => ({
+                    label: `${f.feature_key} — ${(f.name || "").slice(0, 60)}`.slice(0, 100),
+                    description: `${categoryShort(f.category)} | Roles: ${f.allowed_roles?.length || 0} | Usuarios: ${f.allowed_users?.length || 0}`.slice(0, 100),
+                    value: f.feature_key
+                }))
+            );
+        rows.push(new ActionRowBuilder().addComponents(featureSelect));
+    }
+
+    const roleMatrixRow = new ActionRowBuilder().addComponents(
+        new RoleSelectMenuBuilder()
+            .setCustomId("PERM_PICK_ROLE_MATRIX")
+            .setPlaceholder("🎭 Configurar por ROL (elige un rol para marcar sus comandos)...")
+            .setMinValues(1)
+            .setMaxValues(1)
+    );
+    rows.push(roleMatrixRow);
+
+    return { embeds: [embed], components: rows };
 }
 
-function formatUsersList(users) {
-    if (!users || users.length === 0) return "*Ninguno asignado*";
-    return users.map(id => `<@${id}>`).join(", ");
+function buildRoleMatrix(permissionManager, role) {
+    const all = permissionManager.listAllFeatures();
+    const roleId = role.id;
+    const currentKeys = new Set(permissionManager.getCommandsForRole(roleId));
+
+    const grantedList = all.filter(f => currentKeys.has(f.feature_key));
+    const grantedText = grantedList.length
+        ? grantedList.map(f => `• ✅ **\`${f.feature_key}\`** — ${f.name}`).join("\n")
+        : "*Este rol aún no tiene comandos restringidos asignados.*";
+
+    const embed = new EmbedBuilder()
+        .setColor(role.hexColor && role.hexColor !== "#000000" ? role.hexColor : (coreConfig.colors?.primary || "#2d5a27"))
+        .setTitle(`🎭 Permisos del Rol: ${role.name}`)
+        .setDescription(
+            `Rol seleccionado: <@&${roleId}> (\`${roleId}\`)\n\n` +
+            `**Comandos actualmente autorizados para este rol (${grantedList.length}):**\n` +
+            `${grantedText.slice(0, 2600)}\n\n` +
+            `*Usa el menú desplegable inferior para marcar o desmarcar todos los comandos que este rol podrá ejecutar (incluye sus subcomandos y botones).*`
+        )
+        .setFooter({ text: "Los comandos marcados como 🟢 Público están abiertos para todos por defecto" })
+        .setTimestamp();
+
+    coreConfig.applyInstitutionThumbnail(embed);
+
+    const selectable = all.slice(0, 25);
+    const matrixSelect = new StringSelectMenuBuilder()
+        .setCustomId(`PERM_ROLE_MATRIX_SET_${roleId}`)
+        .setPlaceholder(`Marca los comandos para @${role.name}…`.slice(0, 100))
+        .setMinValues(0)
+        .setMaxValues(selectable.length)
+        .addOptions(
+            selectable.map(f => ({
+                label: `${f.feature_key} — ${(f.name || "").slice(0, 55)}`.slice(0, 100),
+                description: `${categoryShort(f.category)} | ${(f.description || "").slice(0, 65)}`.slice(0, 100),
+                value: f.feature_key,
+                default: currentKeys.has(f.feature_key)
+            }))
+        );
+
+    const pickAnotherRole = new RoleSelectMenuBuilder()
+        .setCustomId("PERM_PICK_ROLE_MATRIX")
+        .setPlaceholder("🔄 Cambiar a otro rol...")
+        .setMinValues(1)
+        .setMaxValues(1);
+
+    const buttonsRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`PERM_ROLE_CLEAR_${roleId}`)
+            .setLabel("Quitar todos los permisos a este rol")
+            .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+            .setCustomId("PERM_BACK_OVERVIEW")
+            .setLabel("⬅️ Volver al Panel General")
+            .setStyle(ButtonStyle.Secondary)
+    );
+
+    return {
+        embeds: [embed],
+        components: [
+            new ActionRowBuilder().addComponents(matrixSelect),
+            new ActionRowBuilder().addComponents(pickAnotherRole),
+            buttonsRow
+        ]
+    };
+}
+
+function buildFeatureDetail(permissionManager, cfg) {
+    const rolesList = cfg.allowed_roles?.length
+        ? cfg.allowed_roles.map(r => `<@&${r}>`).join(", ")
+        : "*Ningún rol asignado (solo Alto Mando / Generales)*";
+
+    const usersList = cfg.allowed_users?.length
+        ? cfg.allowed_users.map(u => `<@${u}>`).join(", ")
+        : "*Ningún usuario específico*";
+
+    const embed = new EmbedBuilder()
+        .setColor(cfg.enabled ? (coreConfig.colors?.primary || "#2d5a27") : (coreConfig.colors?.danger || "#8b1e1e"))
+        .setTitle(`⚙️ Comando: ${cfg.name}`)
+        .setDescription(cfg.description || "Sin descripción")
+        .addFields(
+            { name: "Clave canónica", value: `\`${cfg.feature_key}\``, inline: true },
+            { name: "Módulo", value: `\`${cfg.module_name}\``, inline: true },
+            { name: "Estado", value: cfg.enabled ? "✅ Activo" : "⛔ Deshabilitado", inline: true },
+            { name: "Categoría de acceso", value: CATEGORY_LABELS[cfg.category] || cfg.category, inline: false },
+            { name: "Roles permitidos", value: rolesList.slice(0, 1024), inline: false },
+            { name: "Usuarios permitidos", value: usersList.slice(0, 1024), inline: false }
+        )
+        .setFooter({ text: "Al seleccionar roles abajo se reemplaza la lista por tu selección actual (los actuales aparecen pre-marcados)." })
+        .setTimestamp();
+
+    coreConfig.applyInstitutionThumbnail(embed);
+
+    const roleSelect = new RoleSelectMenuBuilder()
+        .setCustomId(`PERM_SET_ROLES_${cfg.feature_key}`)
+        .setPlaceholder("🎭 Seleccionar roles autorizados (0-25)")
+        .setMinValues(0)
+        .setMaxValues(25);
+    if (Array.isArray(cfg.allowed_roles) && cfg.allowed_roles.length > 0) {
+        roleSelect.setDefaultRoles(...cfg.allowed_roles.slice(0, 25));
+    }
+
+    const userSelect = new UserSelectMenuBuilder()
+        .setCustomId(`PERM_SET_USERS_${cfg.feature_key}`)
+        .setPlaceholder("👤 Seleccionar usuarios autorizados (0-25)")
+        .setMinValues(0)
+        .setMaxValues(25);
+    if (Array.isArray(cfg.allowed_users) && cfg.allowed_users.length > 0) {
+        userSelect.setDefaultUsers(...cfg.allowed_users.slice(0, 25));
+    }
+
+    const all = permissionManager.listAllFeatures().slice(0, 25);
+    const jumpSelect = new StringSelectMenuBuilder()
+        .setCustomId("PERM_SELECT_FEATURE")
+        .setPlaceholder("🔎 Cambiar a otro comando...")
+        .addOptions(
+            all.map(f => ({
+                label: `${f.feature_key} — ${(f.name || "").slice(0, 60)}`.slice(0, 100),
+                value: f.feature_key,
+                default: f.feature_key === cfg.feature_key
+            }))
+        );
+
+    const btnRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`PERM_TOGGLE_ENABLED_${cfg.feature_key}`)
+            .setLabel(cfg.enabled ? "Deshabilitar" : "Habilitar")
+            .setStyle(cfg.enabled ? ButtonStyle.Danger : ButtonStyle.Success),
+        new ButtonBuilder()
+            .setCustomId(`PERM_CYCLE_CAT_${cfg.feature_key}`)
+            .setLabel("Cambiar Categoría")
+            .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+            .setCustomId(`PERM_RESET_${cfg.feature_key}`)
+            .setLabel("Restablecer")
+            .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+            .setCustomId("PERM_BACK_OVERVIEW")
+            .setLabel("⬅️ Panel General")
+            .setStyle(ButtonStyle.Secondary)
+    );
+
+    return {
+        embeds: [embed],
+        components: [
+            new ActionRowBuilder().addComponents(roleSelect),
+            new ActionRowBuilder().addComponents(userSelect),
+            new ActionRowBuilder().addComponents(jumpSelect),
+            btnRow
+        ]
+    };
+}
+
+function buildTestResult(user, explain, guild = null) {
+    const color = explain.allowed
+        ? (coreConfig.colors?.success || "#4b8b3b")
+        : (coreConfig.colors?.danger || "#8b1e1e");
+
+    const rolesCount = explain.roleIds?.length || 0;
+    const roleMentions = rolesCount > 0
+        ? explain.roleIds.slice(0, 15).map(r => `<@&${r}>`).join(", ") + (rolesCount > 15 ? ` (+${rolesCount - 15})` : "")
+        : "*Sin roles detectados*";
+
+    const configuredRoles = explain.configuredRoles?.length
+        ? explain.configuredRoles.map(r => `<@&${r}>`).join(", ")
+        : "*Ninguno configurado*";
+
+    const embed = new EmbedBuilder()
+        .setColor(color)
+        .setTitle(explain.allowed ? "✅ Diagnóstico: ACCESO PERMITIDO" : "⛔ Diagnóstico: ACCESO DENEGADO")
+        .setDescription(`Evaluación de permisos para <@${user.id}> en el comando **${explain.featureName || explain.canonicalKey}**`)
+        .addFields(
+            { name: "Clave evaluada / canónica", value: `\`${explain.featureKey}\` ➔ \`${explain.canonicalKey}\``, inline: true },
+            { name: "Origen de decisión", value: `\`${explain.source || "N/A"}\``, inline: true },
+            { name: "Alto Mando / Admin", value: explain.isMasterAdmin ? "Sí" : "No", inline: true },
+            { name: "Categoría actual", value: CATEGORY_LABELS[explain.category] || explain.category || "N/A", inline: false },
+            { name: "Roles permitidos en el comando", value: configuredRoles.slice(0, 1024), inline: false },
+            { name: "Roles detectados en el usuario", value: roleMentions.slice(0, 1024), inline: false },
+            { name: "Motivo exacto", value: explain.reason || "Sin detalle", inline: false }
+        )
+        .setTimestamp();
+
+    coreConfig.applyInstitutionThumbnail(embed);
+    return embed;
 }
 
 module.exports = {
-    /**
-     * Vista general con lista de funcionalidades paginada y controles interactivos.
-     */
-    buildOverview(permissionManager, filters = {}, selectedFeatureKey = null, page = 0) {
-        let features = permissionManager.getAllFeatures();
-        const modFilter = filters.module || "ALL";
-        const catFilter = filters.category || "ALL";
-
-        if (modFilter !== "ALL") {
-            features = features.filter(f => f.module_name.toLowerCase() === modFilter.toLowerCase());
-        }
-
-        if (catFilter !== "ALL") {
-            features = features.filter(f => f.category === catFilter);
-        }
-
-        const pageSize = 25;
-        const totalPages = Math.max(1, Math.ceil(features.length / pageSize));
-        let safePage = Math.max(0, Math.min(Number(page) || 0, totalPages - 1));
-
-        // Si hay una funcionalidad seleccionada y no se forzó página, ubicar su página automáticamente
-        if (selectedFeatureKey && filters._keepPage !== true) {
-            const idx = features.findIndex(f => f.feature_key === selectedFeatureKey);
-            if (idx !== -1) {
-                safePage = Math.floor(idx / pageSize);
-            }
-        }
-
-        const pageFeatures = features.slice(safePage * pageSize, (safePage + 1) * pageSize);
-
-        const selectedFeature = selectedFeatureKey
-            ? permissionManager.getFeature(selectedFeatureKey)
-            : (pageFeatures[0] || features[0] || null);
-
-        const embed = new EmbedBuilder()
-            .setColor(coreConfig.colors.militaryGold || "#d4af37")
-            .setTitle("🛡️ SISTEMA CENTRALIZADO DE PERMISOS — EJÉRCITO NACIONAL")
-            .setDescription(
-                "Administración integral de roles y accesos por comando y funcionalidad.\n" +
-                "Selecciona un módulo o navega entre páginas para editar cualquier permiso.\n" +
-                "💡 *Tip:* Asignar un rol a un comando principal (ej: `reclutamiento`, `sancionar`, `personal`, `ascensos`) autoriza automáticamente todos sus subcomandos.\n\n" +
-                `**Funcionalidades:** \`${features.length}\` (Pág. \`${safePage + 1}/${totalPages}\`) | **Módulo:** \`${modFilter === "ALL" ? "TODOS" : modFilter.toUpperCase()}\``
-            )
-            .setFooter({ text: "Panel de Autorizaciones • Usa /permisos modulo para autorizar un módulo completo" })
-            .setTimestamp();
-
-        coreConfig.applyInstitutionThumbnail(embed);
-
-        if (selectedFeature) {
-            const statusTxt = selectedFeature.enabled
-                ? "🟢 HABILITADO"
-                : "🔴 DESHABILITADO";
-            const inherited = permissionManager.getInheritedPermissions
-                ? permissionManager.getInheritedPermissions(selectedFeature.feature_key)
-                : { inheritedRoles: [], parentKeys: [] };
-
-            embed.addFields([
-                {
-                    name: `📌 Funcionalidad Seleccionada: ${selectedFeature.name}`,
-                    value:
-                        `• **Clave interna:** \`${selectedFeature.feature_key}\`\n` +
-                        `• **Módulo:** \`${selectedFeature.module_name}\`\n` +
-                        `• **Categoría:** \`${selectedFeature.category}\`\n` +
-                        `• **Estado:** \`${statusTxt}\`` +
-                        (inherited.parentKeys?.length ? `\n• **Hereda de:** \`${inherited.parentKeys.join(" ➔ ")}\`` : "") +
-                        `\n• **Descripción:** *${selectedFeature.description || "Sin descripción"}*`,
-                    inline: false
-                },
-                {
-                    name: "👥 Roles Autorizados",
-                    value: formatRolesList(selectedFeature.allowed_roles, inherited.inheritedRoles),
-                    inline: true
-                },
-                {
-                    name: "👤 Usuarios Autorizados",
-                    value: formatUsersList(selectedFeature.allowed_users),
-                    inline: true
-                }
-            ]);
-        }
-
-        const components = [];
-
-        // Row 1: Selector de Módulo
-        const modules = permissionManager.getModules();
-        const moduleOptions = [
-            { label: "Todos los módulos", value: "ALL", default: modFilter === "ALL" },
-            ...modules.map(m => ({
-                label: `Módulo: ${m.toUpperCase()}`,
-                value: m,
-                default: modFilter.toLowerCase() === m.toLowerCase()
-            }))
-        ].slice(0, 25);
-
-        components.push(
-            new ActionRowBuilder().addComponents(
-                new StringSelectMenuBuilder()
-                    .setCustomId("PERM_FILTER_MODULE")
-                    .setPlaceholder("Filtrar por módulo...")
-                    .addOptions(moduleOptions)
-            )
-        );
-
-        // Row 2: Selector de Funcionalidad (paginado de 25 en 25)
-        if (pageFeatures.length > 0) {
-            const featureOptions = pageFeatures.map(f => ({
-                label: `${f.name}`.slice(0, 100),
-                description: `[${f.category}] ${f.feature_key}`.slice(0, 100),
-                value: f.feature_key,
-                default: selectedFeature?.feature_key === f.feature_key
-            }));
-
-            components.push(
-                new ActionRowBuilder().addComponents(
-                    new StringSelectMenuBuilder()
-                        .setCustomId("PERM_SELECT_FEATURE")
-                        .setPlaceholder(`Selecciona funcionalidad (Pág. ${safePage + 1}/${totalPages})...`)
-                        .addOptions(featureOptions)
-                )
-            );
-        }
-
-        // Row 3 & 4: Selectores de Roles y Usuarios con valores actuales preseleccionados
-        if (selectedFeature) {
-            const roleMenu = new RoleSelectMenuBuilder()
-                .setCustomId(`PERM_SET_ROLES_${selectedFeature.feature_key}`)
-                .setPlaceholder("Asignar roles autorizados a esta funcionalidad...")
-                .setMinValues(0)
-                .setMaxValues(10);
-
-            const defaultRoles = (selectedFeature.allowed_roles || []).filter(isSnowflake).slice(0, 25);
-            if (defaultRoles.length > 0) {
-                roleMenu.setDefaultRoles(defaultRoles);
-            }
-
-            components.push(new ActionRowBuilder().addComponents(roleMenu));
-
-            const userMenu = new UserSelectMenuBuilder()
-                .setCustomId(`PERM_SET_USERS_${selectedFeature.feature_key}`)
-                .setPlaceholder("Asignar usuarios específicos autorizados...")
-                .setMinValues(0)
-                .setMaxValues(10);
-
-            const defaultUsers = (selectedFeature.allowed_users || []).filter(isSnowflake).slice(0, 25);
-            if (defaultUsers.length > 0) {
-                userMenu.setDefaultUsers(defaultUsers);
-            }
-
-            components.push(new ActionRowBuilder().addComponents(userMenu));
-
-            // Row 5: Botones de control rápido + paginación si aplica
-            const controlButtons = [
-                new ButtonBuilder()
-                    .setCustomId(`PERM_TOGGLE_ENABLED_${selectedFeature.feature_key}`)
-                    .setLabel(selectedFeature.enabled ? "Habilitado" : "Deshabilitado")
-                    .setStyle(selectedFeature.enabled ? ButtonStyle.Success : ButtonStyle.Danger),
-                new ButtonBuilder()
-                    .setCustomId(`PERM_CYCLE_CAT_${selectedFeature.feature_key}`)
-                    .setLabel(`Cat: ${selectedFeature.category}`)
-                    .setStyle(ButtonStyle.Primary),
-                new ButtonBuilder()
-                    .setCustomId(`PERM_RESET_${selectedFeature.feature_key}`)
-                    .setLabel("Restablecer")
-                    .setStyle(ButtonStyle.Danger)
-            ];
-
-            if (totalPages > 1) {
-                controlButtons.push(
-                    new ButtonBuilder()
-                        .setCustomId(`PERM_PAGE_${modFilter}_${Math.max(0, safePage - 1)}`)
-                        .setLabel("⬅️")
-                        .setStyle(ButtonStyle.Secondary)
-                        .setDisabled(safePage === 0),
-                    new ButtonBuilder()
-                        .setCustomId(`PERM_PAGE_${modFilter}_${Math.min(totalPages - 1, safePage + 1)}`)
-                        .setLabel("➡️")
-                        .setStyle(ButtonStyle.Secondary)
-                        .setDisabled(safePage >= totalPages - 1)
-                );
-            } else {
-                controlButtons.push(
-                    new ButtonBuilder()
-                        .setCustomId(`PERM_REFRESH_${selectedFeature.feature_key}`)
-                        .setLabel("Refrescar")
-                        .setStyle(ButtonStyle.Secondary)
-                );
-            }
-
-            components.push(new ActionRowBuilder().addComponents(controlButtons));
-        }
-
-        return { embeds: [embed], components };
-    },
-
-    /**
-     * Construye un embed detallado para consultar los permisos de una funcionalidad específica.
-     */
-    buildFeatureDetail(feature, permissionManager = null) {
-        const statusTxt = feature.enabled ? "🟢 Habilitado" : "🔴 Deshabilitado";
-        const inherited = permissionManager?.getInheritedPermissions
-            ? permissionManager.getInheritedPermissions(feature.feature_key)
-            : { inheritedRoles: [] };
-
-        const embed = new EmbedBuilder()
-            .setColor(coreConfig.colors.militaryGold || "#d4af37")
-            .setTitle(`🛡️ CONFIGURACIÓN DE PERMISO: ${feature.name}`)
-            .setDescription(feature.description || "Sin descripción disponible.")
-            .addFields([
-                { name: "Clave Interna", value: `\`${feature.feature_key}\``, inline: true },
-                { name: "Módulo", value: `\`${feature.module_name}\``, inline: true },
-                { name: "Categoría", value: `\`${feature.category}\``, inline: true },
-                { name: "Estado de Acceso", value: statusTxt, inline: true },
-                { name: "Última Modificación", value: feature.updated_at ? `<t:${Math.floor(feature.updated_at / 1000)}:R>` : "Por defecto", inline: true },
-                { name: "Roles Autorizados", value: formatRolesList(feature.allowed_roles, inherited.inheritedRoles), inline: false },
-                { name: "Usuarios Autorizados", value: formatUsersList(feature.allowed_users), inline: false }
-            ])
-            .setFooter({ text: "Comando General • Control de Permisos" })
-            .setTimestamp();
-
-        coreConfig.applyInstitutionThumbnail(embed);
-        return embed;
-    },
-
-    /**
-     * Construye el embed del resultado del diagnóstico (/permisos probar).
-     */
-    buildTestResult(explanation, targetUser) {
-        const isOk = explanation.allowed;
-        const embed = new EmbedBuilder()
-            .setColor(isOk ? (coreConfig.colors.success || "#4b8b3b") : (coreConfig.colors.danger || "#8b1e1e"))
-            .setTitle(`${isOk ? "✅" : "⛔"} DIAGNÓSTICO DE ACCESO: ${explanation.statusText}`)
-            .setDescription(
-                `**Usuario evaluado:** <@${targetUser.id}> (\`${targetUser.id}\`)\n` +
-                `**Funcionalidad:** \`${explanation.featureName}\` (\`${explanation.featureKey}\`)\n` +
-                `**Categoría:** \`${explanation.category}\`\n\n` +
-                `**Dictamen del Sistema:**\n${explanation.reason}`
-            )
-            .addFields([
-                { name: "Estado de la Función", value: explanation.enabled ? "🟢 Habilitada" : "🔴 Deshabilitada", inline: true },
-                { name: "Roles Configurados", value: explanation.rolesConfigured, inline: false },
-                { name: "Usuarios Asignados", value: explanation.usersConfigured, inline: false }
-            ])
-            .setFooter({ text: "Diagnóstico de Autorización en Tiempo Real" })
-            .setTimestamp();
-
-        coreConfig.applyInstitutionThumbnail(embed);
-        return embed;
-    }
+    CATEGORY_LABELS,
+    buildOverview,
+    buildRoleMatrix,
+    buildFeatureDetail,
+    buildTestResult
 };

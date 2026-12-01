@@ -125,14 +125,6 @@ module.exports = {
         // 1. SUBCOMANDO: ROLES
         // ============================================================
         if (subcmd === "roles") {
-            const auth = await permissionManager.canExecute(generalMember, "sancionar_roles", { guild: interaction.guild });
-            if (!auth.ok && !coreConfig.isGeneral(generalMember)) {
-                return interaction.reply({
-                    content: `<:forbidden:1568246186702274733> No dispones de autorización administrativa para configurar los roles disciplinarios.\n*Detalle:* ${auth.reason}`,
-                    ephemeral: true
-                });
-            }
-
             const separadorOpt = interaction.options.getRole("separador");
             const llamadoOpt = interaction.options.getRole("llamado");
             const adv1Opt = interaction.options.getRole("adv1");
@@ -166,14 +158,6 @@ module.exports = {
         // 2. SUBCOMANDO: APLICAR MEDIDA DISCIPLINARIA
         // ============================================================
         if (subcmd === "aplicar") {
-            const auth = await permissionManager.canExecute(generalMember, "sancionar", { guild: interaction.guild });
-            if (!auth.ok && !coreConfig.isGeneral(generalMember)) {
-                return interaction.reply({
-                    content: `<a:warning:1565451290367107092> No tienes rango o autorización para usar el sistema disciplinario.\n*Detalle:* ${auth.reason}`,
-                    ephemeral: true
-                });
-            }
-
             const targetUser = interaction.options.getUser("soldado");
             const levelId = interaction.options.getString("nivel");
             const reason = interaction.options.getString("razon");

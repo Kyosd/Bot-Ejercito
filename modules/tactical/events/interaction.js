@@ -5,7 +5,7 @@ const {
 } = require("discord.js");
 
 const coreConfig = require("../../../core/config");
-const { permissionManager } = require("../../../core/permissions");
+const { permissionMiddleware } = require("../../../core/permissions");
 
 module.exports = {
     name: "interactionCreate",
@@ -16,13 +16,8 @@ module.exports = {
 
         if (interaction.customId !== "TACTICAL_DEPLOY") return;
 
-        const auth = await permissionManager.canExecute(interaction.member, "tactical_deploy", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para desplegar alertas tácticas.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
+        const auth = await permissionMiddleware.guardInteraction(interaction, "tactical_deploy");
+        if (!auth.ok) return;
 
         try {
 

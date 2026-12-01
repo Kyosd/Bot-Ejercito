@@ -1,153 +1,143 @@
 // modules/permissions/events/interaction.js
 "use strict";
 
-const { permissionManager, CATEGORIES } = require("../../../core/permissions");
+const { CATEGORIES, permissionManager, permissionMiddleware } = require("../../../core/permissions");
 const ui = require("../ui");
 
 const CATEGORY_CYCLE = [
-    CATEGORIES.ADMINISTRATIVO,
-    CATEGORIES.OPERATIVO,
-    CATEGORIES.CONSULTA,
-    CATEGORIES.PERSONALIZADO
+    CATEGORIES.OPEN,
+    CATEGORIES.ROLE_SCOPED,
+    CATEGORIES.ADMIN_RESTRICTED
 ];
 
 module.exports = {
     name: "interactionCreate",
 
     async execute(bot, interaction) {
-        if (!interaction.isStringSelectMenu() && !interaction.isRoleSelectMenu() && !interaction.isUserSelectMenu() && !interaction.isButton()) {
+        if (
+            !interaction.isButton() &&
+            !interaction.isStringSelectMenu() &&
+            !interaction.isRoleSelectMenu() &&
+            !interaction.isUserSelectMenu()
+        ) {
             return;
         }
 
         const id = interaction.customId || "";
         if (!id.startsWith("PERM_")) return;
 
-        // Comprobación de seguridad en cada interacción del panel
-        const auth = await permissionManager.canExecute(interaction.member, "permisos", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para interactuar con el panel de permisos.`,
-                ephemeral: true
-            });
-        }
+        const auth = await permissionMiddleware.guardInteraction(interaction, "permisos");
+        if (!auth.ok) return;
 
         try {
-            // ========================================================
-            // 1. FILTRAR POR MÓDULO
-            // ========================================================
+            // 1. Volver al panel general
+            if (id === "PERM_BACK_OVERVIEW" && interaction.isButton()) {
+                return interaction.update(ui.buildOverview(permissionManager, "ALL"));
+            }
+
+            // 2. Filtrar por módulo
             if (id === "PERM_FILTER_MODULE" && interaction.isStringSelectMenu()) {
-                const selectedMod = interaction.values[0] || "ALL";
-                const view = ui.buildOverview(permissionManager, { module: selectedMod, category: "ALL" }, null, 0);
-                return interaction.update(view);
+                const mod = interaction.values[0] || "ALL";
+                return interaction.update(ui.buildOverview(permissionManager, mod));
             }
 
-            // ========================================================
-            // 1.1 PAGINACIÓN DE FUNCIONALIDADES
-            // ========================================================
-            if (id.startsWith("PERM_PAGE_") && interaction.isButton()) {
-                const rest = id.replace("PERM_PAGE_", "");
-                const lastUnderscore = rest.lastIndexOf("_");
-                const modFilter = lastUnderscore !== -1 ? rest.slice(0, lastUnderscore) : "ALL";
-                const page = lastUnderscore !== -1 ? Number(rest.slice(lastUnderscore + 1)) : 0;
-                const view = ui.buildOverview(permissionManager, { module: modFilter, category: "ALL", _keepPage: true }, null, page);
-                return interaction.update(view);
+            // 3. Seleccionar un rol -> abrir Matriz Por Rol
+            if (id === "PERM_PICK_ROLE_MATRIX" && interaction.isRoleSelectMenu()) {
+                const roleId = interaction.values[0];
+                const role = interaction.guild?.roles?.cache?.get(roleId)
+                    || await interaction.guild?.roles?.fetch(roleId).catch(() => null);
+
+                if (!role) {
+                    return interaction.reply({ content: "No se pudo encontrar el rol seleccionado en este servidor.", ephemeral: true });
+                }
+
+                await permissionManager.reloadCache();
+                return interaction.update(ui.buildRoleMatrix(permissionManager, role));
             }
 
-            // ========================================================
-            // 2. SELECCIONAR FUNCIONALIDAD
-            // ========================================================
+            // 4. Guardar comandos asignados a un rol desde Matriz Por Rol
+            if (id.startsWith("PERM_ROLE_MATRIX_SET_") && interaction.isStringSelectMenu()) {
+                const roleId = id.replace("PERM_ROLE_MATRIX_SET_", "");
+                const selectedKeys = interaction.values || [];
+
+                await permissionManager.setRoleCommands(roleId, selectedKeys, interaction.user);
+
+                const role = interaction.guild?.roles?.cache?.get(roleId)
+                    || await interaction.guild?.roles?.fetch(roleId).catch(() => null)
+                    || { id: roleId, name: `Rol ${roleId}` };
+
+                return interaction.update(ui.buildRoleMatrix(permissionManager, role));
+            }
+
+            // 5. Quitar todos los comandos a un rol desde Matriz Por Rol
+            if (id.startsWith("PERM_ROLE_CLEAR_") && interaction.isButton()) {
+                const roleId = id.replace("PERM_ROLE_CLEAR_", "");
+                await permissionManager.setRoleCommands(roleId, [], interaction.user);
+
+                const role = interaction.guild?.roles?.cache?.get(roleId)
+                    || await interaction.guild?.roles?.fetch(roleId).catch(() => null)
+                    || { id: roleId, name: `Rol ${roleId}` };
+
+                return interaction.update(ui.buildRoleMatrix(permissionManager, role));
+            }
+
+            // 6. Seleccionar un comando -> abrir detalle de comando
             if (id === "PERM_SELECT_FEATURE" && interaction.isStringSelectMenu()) {
                 const featureKey = interaction.values[0];
-                const feature = permissionManager.getFeature(featureKey);
-                const view = ui.buildOverview(permissionManager, { module: feature?.module_name || "ALL" }, featureKey);
-                return interaction.update(view);
+                const cfg = permissionManager.getFeature(featureKey);
+                if (!cfg) {
+                    return interaction.reply({ content: "Comando no encontrado.", ephemeral: true });
+                }
+                return interaction.update(ui.buildFeatureDetail(permissionManager, cfg));
             }
 
-            // ========================================================
-            // 3. ASIGNAR ROLES AUTORIZADOS (UPSERT SEGURO)
-            // ========================================================
+            // 7. Asignar roles a un comando (RoleSelect)
             if (id.startsWith("PERM_SET_ROLES_") && interaction.isRoleSelectMenu()) {
                 const featureKey = id.replace("PERM_SET_ROLES_", "");
-                const newRoleIds = interaction.values || [];
-                const updated = await permissionManager.setRoles(featureKey, newRoleIds, interaction.user);
-
-                const view = ui.buildOverview(permissionManager, { module: updated.module_name }, featureKey);
-                return interaction.update(view);
+                const updated = await permissionManager.setRoles(featureKey, interaction.values, interaction.user);
+                return interaction.update(ui.buildFeatureDetail(permissionManager, updated));
             }
 
-            // ========================================================
-            // 4. ASIGNAR USUARIOS AUTORIZADOS (UPSERT SEGURO)
-            // ========================================================
+            // 8. Asignar usuarios a un comando (UserSelect)
             if (id.startsWith("PERM_SET_USERS_") && interaction.isUserSelectMenu()) {
                 const featureKey = id.replace("PERM_SET_USERS_", "");
-                const newUserIds = interaction.values || [];
-                const updated = await permissionManager.setUsers(featureKey, newUserIds, interaction.user);
-
-                const view = ui.buildOverview(permissionManager, { module: updated.module_name }, featureKey);
-                return interaction.update(view);
+                const updated = await permissionManager.setUsers(featureKey, interaction.values, interaction.user);
+                return interaction.update(ui.buildFeatureDetail(permissionManager, updated));
             }
 
-
-            // ========================================================
-            // 6. ALTERNAR ESTADO (HABILITADO / DESHABILITADO)
-            // ========================================================
+            // 9. Activar / Deshabilitar comando
             if (id.startsWith("PERM_TOGGLE_ENABLED_") && interaction.isButton()) {
                 const featureKey = id.replace("PERM_TOGGLE_ENABLED_", "");
-                const feature = permissionManager.getFeature(featureKey);
-                if (!feature) return interaction.reply({ content: "Funcionalidad no encontrada.", ephemeral: true });
-
-                const nextVal = !feature.enabled;
-                await permissionManager.setEnabled(featureKey, nextVal, interaction.user);
-
-                const view = ui.buildOverview(permissionManager, { module: feature.module_name }, featureKey);
-                return interaction.update(view);
+                const cfg = permissionManager.getFeature(featureKey);
+                if (!cfg) return interaction.reply({ content: "Comando no encontrado.", ephemeral: true });
+                const updated = await permissionManager.setEnabled(featureKey, !cfg.enabled, interaction.user);
+                return interaction.update(ui.buildFeatureDetail(permissionManager, updated));
             }
 
-            // ========================================================
-            // 7. CICLAR CATEGORÍA
-            // ========================================================
+            // 10. Ciclar categoría
             if (id.startsWith("PERM_CYCLE_CAT_") && interaction.isButton()) {
                 const featureKey = id.replace("PERM_CYCLE_CAT_", "");
-                const feature = permissionManager.getFeature(featureKey);
-                if (!feature) return interaction.reply({ content: "Funcionalidad no encontrada.", ephemeral: true });
-
-                const curIdx = CATEGORY_CYCLE.indexOf(feature.category);
-                const nextCat = CATEGORY_CYCLE[(curIdx + 1) % CATEGORY_CYCLE.length];
-                await permissionManager.setCategory(featureKey, nextCat, interaction.user);
-
-                const view = ui.buildOverview(permissionManager, { module: feature.module_name }, featureKey);
-                return interaction.update(view);
+                const cfg = permissionManager.getFeature(featureKey);
+                if (!cfg) return interaction.reply({ content: "Comando no encontrado.", ephemeral: true });
+                const idx = CATEGORY_CYCLE.indexOf(cfg.category);
+                const nextCat = CATEGORY_CYCLE[(idx + 1) % CATEGORY_CYCLE.length];
+                const updated = await permissionManager.setCategory(featureKey, nextCat, interaction.user);
+                return interaction.update(ui.buildFeatureDetail(permissionManager, updated));
             }
 
-            // ========================================================
-            // 8. RESTABLECER VALORES POR DEFECTO
-            // ========================================================
+            // 11. Restablecer comando
             if (id.startsWith("PERM_RESET_") && interaction.isButton()) {
                 const featureKey = id.replace("PERM_RESET_", "");
-                await permissionManager.resetFeature(featureKey, interaction.user);
-                const feature = permissionManager.getFeature(featureKey);
-
-                const view = ui.buildOverview(permissionManager, { module: feature?.module_name || "ALL" }, featureKey);
-                return interaction.update(view);
-            }
-
-            // ========================================================
-            // 9. REFRESCAR PANEL
-            // ========================================================
-            if (id.startsWith("PERM_REFRESH_") && interaction.isButton()) {
-                const featureKey = id.replace("PERM_REFRESH_", "");
-                const feature = permissionManager.getFeature(featureKey);
-                const view = ui.buildOverview(permissionManager, { module: feature?.module_name || "ALL" }, featureKey);
-                return interaction.update(view);
+                const updated = await permissionManager.resetFeature(featureKey, interaction.user);
+                return interaction.update(ui.buildFeatureDetail(permissionManager, updated));
             }
         } catch (err) {
-            console.error("[PERMISSIONS interaction] Error procesando componente:", err);
-            if (!interaction.replied && !interaction.deferred) {
-                return interaction.reply({
-                    content: `❌ Ocurrió un error al actualizar los permisos: ${err.message}`,
-                    ephemeral: true
-                });
+            console.error("[PERMISSIONS UI] Error:", err);
+            const msg = `<:forbidden:1568246186702274733> Error en gestor de permisos: ${err.message}`;
+            if (interaction.replied || interaction.deferred) {
+                return interaction.followUp({ content: msg, ephemeral: true }).catch(() => null);
             }
+            return interaction.reply({ content: msg, ephemeral: true }).catch(() => null);
         }
     }
 };

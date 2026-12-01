@@ -30,14 +30,9 @@ module.exports = {
             return;
         }
 
-        const { permissionManager } = require("../../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "sanctions_manage", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para interactuar con expedientes disciplinarios.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
+        const { permissionMiddleware } = require("../../../core/permissions");
+        const auth = await permissionMiddleware.guardInteraction(interaction, "sancionar");
+        if (!auth.ok) return;
 
         if (id === "san_cancel") {
             return interaction.update({

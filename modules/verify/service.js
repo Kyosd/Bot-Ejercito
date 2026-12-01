@@ -226,14 +226,9 @@ module.exports = {
     // MODAL PARA RECHAZAR SOLICITUD
     // ============================================================
     async openDenyModal(bot, interaction) {
-        const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
+        const { permissionMiddleware } = require("../../core/permissions");
+        const auth = await permissionMiddleware.guardInteraction(interaction, "verificacion");
+        if (!auth.ok) return;
 
         const request = await bot.db.get(
             "SELECT * FROM verification_requests WHERE message_id = ? AND status = 'PENDING'",
@@ -270,14 +265,9 @@ module.exports = {
     // SUBMIT DEL RECHAZO
     // ============================================================
     async submitDeny(bot, interaction) {
-        const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
+        const { permissionMiddleware } = require("../../core/permissions");
+        const auth = await permissionMiddleware.guardInteraction(interaction, "verificacion");
+        if (!auth.ok) return;
 
         await interaction.deferReply({ ephemeral: true });
 
@@ -366,14 +356,9 @@ module.exports = {
     // APROBAR SOLICITUD
     // ============================================================
     async handleDecision(bot, interaction, approved) {
-        const { permissionManager } = require("../../core/permissions");
-        const auth = await permissionManager.canExecute(interaction.member, "verify_decision", { guild: interaction.guild });
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para calificar solicitudes de verificación.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
+        const { permissionMiddleware } = require("../../core/permissions");
+        const auth = await permissionMiddleware.guardInteraction(interaction, "verificacion");
+        if (!auth.ok) return;
 
         if (!approved) {
             return this.openDenyModal(bot, interaction);

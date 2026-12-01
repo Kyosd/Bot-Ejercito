@@ -88,14 +88,6 @@ module.exports = {
             // 1. SUBCOMANDO: PANEL
             // ========================================================
             if (subcmd === "panel") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_panel", { guild: interaction.guild });
-                if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
-                    return await interaction.reply({
-                        content: "<:forbidden:1568246186702274733> No dispones de los permisos administrativos necesarios para desplegar el panel de ascensos.",
-                        ephemeral: true
-                    });
-                }
-
                 await interaction.deferReply({ ephemeral: true });
 
                 const targetChannel = interaction.options.getChannel("canal") || interaction.channel;
@@ -120,14 +112,6 @@ module.exports = {
             // 2. SUBCOMANDO: VENTANA
             // ========================================================
             if (subcmd === "ventana") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_ventana", { guild: interaction.guild });
-                if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
-                    return await interaction.reply({
-                        content: "<:forbidden:1568246186702274733> No dispones de los permisos del Alto Mando para modificar la ventana de ascensos.",
-                        ephemeral: true
-                    });
-                }
-
                 await interaction.deferReply({ ephemeral: true });
 
                 const accion = interaction.options.getString("estado");
@@ -150,14 +134,6 @@ module.exports = {
             // 3. SUBCOMANDO: CANAL
             // ========================================================
             if (subcmd === "canal") {
-                const auth = await permissionManager.canExecute(interaction.member, "ascensos_canal", { guild: interaction.guild });
-                if (!auth.ok && !coreConfig.isGeneral(interaction.member)) {
-                    return await interaction.reply({
-                        content: "<:forbidden:1568246186702274733> No dispones de autorización para vincular canales de despacho militar.",
-                        ephemeral: true
-                    });
-                }
-
                 await interaction.deferReply({ ephemeral: true });
 
                 const targetChannel = interaction.options.getChannel("canal");
@@ -205,7 +181,7 @@ module.exports = {
 
                 let canManage = coreConfig.isGeneral(interaction.member);
                 if (!canManage) {
-                    const authManage = await permissionManager.canExecute(interaction.member, "ascensos_gestionar", { guild: interaction.guild });
+                    const authManage = await permissionManager.canExecute(interaction.member, "ascensos", { guild: interaction.guild });
                     canManage = authManage.ok;
                 }
 

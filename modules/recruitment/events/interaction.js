@@ -21,7 +21,7 @@ async function checkInstructorPermission(member) {
     }
     // 3. Sistema centralizado de permisos
     try {
-        const auth = await permissionManager.canExecute(member, "recruitment_appointment_manage", { guild: member.guild });
+        const auth = await permissionManager.canExecute(member, "cita", { guild: member.guild });
         if (auth.ok) return true;
     } catch (_) {}
     return false;

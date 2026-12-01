@@ -3,13 +3,22 @@
 
 const permissionManager = require("./permissionManager");
 const permissionMiddleware = require("./permissionMiddleware");
-const { CATEGORIES, DEFAULT_PERMISSIONS } = require("./permissionDefaults");
+const {
+    CATEGORIES,
+    PUBLIC_FEATURES,
+    DEFAULT_PERMISSIONS,
+    DEFAULTS_MAP,
+    resolveCanonicalKey
+} = require("./permissionDefaults");
 
 module.exports = {
     permissionManager,
     permissionMiddleware,
     CATEGORIES,
+    PUBLIC_FEATURES,
     DEFAULT_PERMISSIONS,
+    DEFAULTS_MAP,
+    resolveCanonicalKey,
 
     // Atajos de utilidad directa
     canExecute: (member, featureKey, context) => permissionManager.canExecute(member, featureKey, context),

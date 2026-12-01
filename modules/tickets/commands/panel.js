@@ -514,14 +514,6 @@ module.exports = {
     // EXECUTE
     // ============================================================
     async execute(bot, interaction) {
-        const auth = await permissionManager.canExecute(interaction.member, "panel");
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<a:warning:1565451290367107092> No tienes autorización para administrar paneles de atención.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
-
         const group = interaction.options.getSubcommandGroup(false);
         const sub = interaction.options.getSubcommand();
 

@@ -508,6 +508,29 @@ class Database {
             );
         `);
 
+        // 11B. TABLAS RELACIONALES V2 DE PERMISOS POR ROL Y POR USUARIO
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS role_command_permissions (
+                id ${pkAuto},
+                role_id TEXT NOT NULL,
+                command_key TEXT NOT NULL,
+                granted_by TEXT DEFAULT NULL,
+                granted_at ${intBig} NOT NULL,
+                UNIQUE (role_id, command_key)
+            );
+        `);
+
+        await this.exec(`
+            CREATE TABLE IF NOT EXISTS user_command_permissions (
+                id ${pkAuto},
+                user_id TEXT NOT NULL,
+                command_key TEXT NOT NULL,
+                granted_by TEXT DEFAULT NULL,
+                granted_at ${intBig} NOT NULL,
+                UNIQUE (user_id, command_key)
+            );
+        `);
+
         // 13. MÓDULO DE RECLUTAMIENTO, FORMULARIOS Y GESTIÓN DE CITAS
         // Sincronizar esquemas tanto en PostgreSQL como en SQLite (reemplazar tablas legadas obsoletas)
         try {

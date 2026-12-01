@@ -13,12 +13,8 @@ async function checkInstructorAuth(member) {
     if (coreConfig.isGeneral(member)) return true;
     try {
         const ctx = { guild: member.guild };
-        const authManage = await permissionManager.canExecute(member, "recruitment_appointment_manage", ctx);
-        if (authManage.ok) return true;
-        const authCita = await permissionManager.canExecute(member, "cita", ctx);
-        if (authCita.ok) return true;
-        const authRecruit = await permissionManager.canExecute(member, "reclutamiento", ctx);
-        if (authRecruit.ok) return true;
+        const auth = await permissionManager.canExecute(member, "cita", ctx);
+        if (auth.ok) return true;
     } catch (_) {}
     if (Array.isArray(config.instructorRoles) && config.instructorRoles.length > 0) {
         const roleIds = member.roles?.cache

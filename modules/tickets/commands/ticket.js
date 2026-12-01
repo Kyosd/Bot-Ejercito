@@ -69,19 +69,11 @@ module.exports = {
         }
 
         if (sub === "add") {
-            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage", { guild: interaction.guild });
-            if (!auth.ok) {
-                return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede añadir miembros al ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
-            }
             const target = interaction.options.getUser("usuario");
             return service.addUser(bot, interaction, target);
         }
 
         if (sub === "remove") {
-            const auth = await permissionManager.canExecute(interaction.member, "ticket_manage", { guild: interaction.guild });
-            if (!auth.ok) {
-                return interaction.reply({ content: `<:forbidden:1568246186702274733> Solo el personal autorizado puede expulsar miembros del ticket.\n*Detalle:* ${auth.reason}`, ephemeral: true });
-            }
             const target = interaction.options.getUser("usuario");
             return service.removeUser(bot, interaction, target);
         }

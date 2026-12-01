@@ -17,14 +17,6 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        const auth = await permissionManager.canExecute(interaction.member, "ausenciaspanel");
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<a:warning:1565451290367107092> No tienes autorización para desplegar el panel de ausencias.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
-
         const channel = interaction.options.getChannel("canal") || interaction.channel;
         await interaction.deferReply({ ephemeral: true });
 

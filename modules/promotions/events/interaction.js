@@ -24,7 +24,7 @@ setInterval(() => {
 async function checkManagePermission(member, guild = null) {
     if (!member) return false;
     if (coreConfig.isGeneral(member)) return true;
-    const auth = await permissionManager.canExecute(member, "ascensos_gestionar", { guild: guild || member.guild });
+    const auth = await permissionManager.canExecute(member, "ascensos", { guild: guild || member.guild });
     return auth.ok;
 }
 

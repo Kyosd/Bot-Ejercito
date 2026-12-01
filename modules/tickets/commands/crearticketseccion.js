@@ -46,14 +46,6 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
-        const auth = await permissionManager.canExecute(interaction.member, "crearticketseccion");
-        if (!auth.ok) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> No tienes autorización para crear secciones de tickets.\n*Detalle:* ${auth.reason}`,
-                ephemeral: true
-            });
-        }
-
         const nameRaw = interaction.options.getString("nombre").trim();
         const panelChannel = interaction.options.getChannel("canal_panel");
         const existingCategory = interaction.options.getChannel("categoria_existente");
