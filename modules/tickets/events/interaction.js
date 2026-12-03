@@ -10,6 +10,37 @@ const {
 
 const service = require("../service");
 const panelManager = require("../panelManager");
+const { permissionMiddleware } = require("../../../core/permissions");
+
+async function openDynamicOptionTicket(bot, interaction, option) {
+    const form = await panelManager.getFormByOptionId(bot, option.id);
+    const fields = form ? await panelManager.getFieldsByFormId(bot, form.id) : [];
+
+    if (form && fields.length > 0) {
+        const modal = new ModalBuilder()
+            .setCustomId(`TICK_FORM_SUBMIT_${option.id}`)
+            .setTitle((form.title || `Formulario de ${option.name}`).slice(0, 45));
+
+        for (const f of fields.slice(0, 5)) {
+            const textInput = new TextInputBuilder()
+                .setCustomId(`field_${f.id}`)
+                .setLabel(f.label.slice(0, 45))
+                .setStyle(f.field_type === "PARAGRAPH" ? TextInputStyle.Paragraph : TextInputStyle.Short)
+                .setRequired(Boolean(f.required));
+
+            if (f.placeholder) textInput.setPlaceholder(f.placeholder.slice(0, 100));
+            if (f.min_length) textInput.setMinLength(f.min_length);
+            if (f.max_length) textInput.setMaxLength(Math.min(f.max_length, 4000));
+
+            modal.addComponents(new ActionRowBuilder().addComponents(textInput));
+        }
+
+        return interaction.showModal(modal);
+    }
+
+    await interaction.deferReply({ ephemeral: true });
+    return service.createDynamicTicket(bot, interaction, option.id, []);
+}
 
 module.exports = {
     name: "interactionCreate",
@@ -17,20 +48,7 @@ module.exports = {
     async execute(bot, interaction) {
         try {
             // ========================================================
-            // 0. AUTOCOMPLETE PARA COMANDOS /panel
-            // ========================================================
-            if (interaction.isAutocomplete()) {
-                if (interaction.commandName === "panel") {
-                    const panelCmd = bot.client.commands.get("panel");
-                    if (panelCmd?.autocomplete) {
-                        return await panelCmd.autocomplete(bot, interaction);
-                    }
-                }
-                return;
-            }
-
-            // ========================================================
-            // 1. SELECT MENUS: APERTURA EXCLUSIVA MEDIANTE STRING SELECT MENU
+            // 1. SELECT MENUS: APERTURA MEDIANTE STRING SELECT MENU
             // ========================================================
             if (interaction.isStringSelectMenu()) {
                 const customId = interaction.customId || "";
@@ -51,38 +69,7 @@ module.exports = {
                         });
                     }
 
-                    // Verificar si la opción cuenta con formulario modal configurado
-                    const form = await panelManager.getFormByOptionId(bot, option.id);
-                    const fields = form ? await panelManager.getFieldsByFormId(bot, form.id) : [];
-
-                    // Si tiene formulario con campos, abrir modal al usuario
-                    if (form && fields.length > 0) {
-                        const modal = new ModalBuilder()
-                            .setCustomId(`TICK_FORM_SUBMIT_${option.id}`)
-                            .setTitle((form.title || `Formulario de ${option.name}`).slice(0, 45));
-
-                        // Discord permite hasta 5 campos por modal
-                        const maxFields = fields.slice(0, 5);
-                        for (const f of maxFields) {
-                            const textInput = new TextInputBuilder()
-                                .setCustomId(`field_${f.id}`)
-                                .setLabel(f.label.slice(0, 45))
-                                .setStyle(f.field_type === "PARAGRAPH" ? TextInputStyle.Paragraph : TextInputStyle.Short)
-                                .setRequired(Boolean(f.required));
-
-                            if (f.placeholder) textInput.setPlaceholder(f.placeholder.slice(0, 100));
-                            if (f.min_length) textInput.setMinLength(f.min_length);
-                            if (f.max_length) textInput.setMaxLength(Math.min(f.max_length, 4000));
-
-                            modal.addComponents(new ActionRowBuilder().addComponents(textInput));
-                        }
-
-                        return await interaction.showModal(modal);
-                    }
-
-                    // Si no tiene formulario, crear el ticket de inmediato
-                    await interaction.deferReply({ ephemeral: true });
-                    return await service.createDynamicTicket(bot, interaction, option.id, []);
+                    return await openDynamicOptionTicket(bot, interaction, option);
                 }
 
                 // Menú legado de multi-categorías (/ticketpanel tradicional)
@@ -90,15 +77,13 @@ module.exports = {
                     const selectedValue = interaction.values?.[0] || "";
                     const categoryId = selectedValue.replace("ticket_cat_", "");
 
-                    // Intentar buscar si coincide con una opción dinámica
                     const option = await panelManager.getOptionByCustomId(bot, 1, categoryId);
                     if (option) {
-                        await interaction.deferReply({ ephemeral: true });
-                        return await service.createDynamicTicket(bot, interaction, option.id, []);
+                        return await openDynamicOptionTicket(bot, interaction, option);
                     }
 
                     return interaction.reply({
-                        content: "⚠️ Esta plantilla tradicional ha sido migrada a los nuevos Paneles Institucionales (`/panel`).",
+                        content: "⚠️ Este panel tradicional requiere usar los Paneles Institucionales actuales (`/panel`).",
                         ephemeral: true
                     });
                 }
@@ -144,6 +129,9 @@ module.exports = {
 
                 // Confirmación de eliminación de panel administrativo
                 if (id.startsWith("PANEL_CONFIRM_DEL_")) {
+                    const auth = await permissionMiddleware.guardInteraction(interaction, "tickets");
+                    if (!auth.ok) return;
+
                     const panelId = parseInt(id.replace("PANEL_CONFIRM_DEL_", ""), 10);
                     const panel = await panelManager.getPanelById(bot, panelId);
 
@@ -156,6 +144,9 @@ module.exports = {
                 }
 
                 if (id === "PANEL_CANCEL_DEL") {
+                    const auth = await permissionMiddleware.guardInteraction(interaction, "tickets");
+                    if (!auth.ok) return;
+
                     return interaction.update({
                         content: "❌ Eliminación cancelada.",
                         components: []
@@ -172,6 +163,13 @@ module.exports = {
                 }
 
                 if (id === "TICK_CANCEL_CLOSE") {
+                    const ticket = await bot.db.get("SELECT * FROM tickets WHERE channel_id = ?", [interaction.channelId]);
+                    if (ticket && !(await service._canAccessTicket(interaction, ticket))) {
+                        return interaction.reply({
+                            content: "<:forbidden:1568246186702274733> No tienes autorización para cancelar el cierre de este ticket.",
+                            ephemeral: true
+                        });
+                    }
                     return await interaction.update({
                         content: "✅ Cierre cancelado. El ticket continuará activo.",
                         components: []
@@ -185,6 +183,16 @@ module.exports = {
                 if (id === "TICK_TRANSCRIPT") {
                     await interaction.deferReply({ ephemeral: true });
                     const ticket = await bot.db.get("SELECT * FROM tickets WHERE channel_id = ?", [interaction.channelId]);
+                    if (!ticket) {
+                        return interaction.editReply({
+                            content: "<:forbidden:1568246186702274733> Este canal no figura como un ticket en la base de datos."
+                        });
+                    }
+                    if (!(await service._canAccessTicket(interaction, ticket))) {
+                        return interaction.editReply({
+                            content: "<:forbidden:1568246186702274733> No tienes autorización para descargar la transcripción de este ticket."
+                        });
+                    }
                     const attachment = await service.generateTranscript(interaction.channel, ticket);
                     return await interaction.editReply({
                         content: "📋 **Copia de seguridad del ticket:**",

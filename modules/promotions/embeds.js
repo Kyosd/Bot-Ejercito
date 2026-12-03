@@ -64,7 +64,7 @@ module.exports = {
     /**
      * Modal interactivo para que el soldado complete sus datos de ascenso.
      */
-    buildPromotionModal(currentRankName = "Soldado") {
+    buildPromotionModal() {
         const modal = new ModalBuilder()
             .setCustomId("PROMO_MODAL_SOLICITUD")
             .setTitle("Solicitud Oficial de Ascenso");

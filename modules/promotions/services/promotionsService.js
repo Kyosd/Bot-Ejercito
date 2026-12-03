@@ -21,7 +21,7 @@ module.exports = {
     /**
      * Abre o cierra la ventana de solicitudes de ascensos.
      */
-    async setWindowState(bot, isOpen, actorTag = "Alto Mando") {
+    async setWindowState(bot, isOpen) {
         if (!bot?.db) return false;
         const val = isOpen ? "1" : "0";
         await bot.db.run(`
@@ -231,32 +231,36 @@ module.exports = {
 
         const guild = reviewerMember.guild;
         const targetMember = await guild.members.fetch(request.user_id).catch(() => null);
+        if (!targetMember) {
+            throw new Error(`No se encontró al efectivo <@${request.user_id}> dentro del servidor. No se puede aprobar sin miembro activo.`);
+        }
 
         let newRoleName = request.claimed_rank;
         let removedRoleName = null;
 
-        // 1. Manejo de roles en Discord
-        if (targetMember) {
-            // Retirar rol de rango anterior si fue seleccionado
-            if (removeRoleId) {
-                const roleToRemove = guild.roles.cache.get(removeRoleId);
-                if (roleToRemove) {
-                    removedRoleName = roleToRemove.name;
-                    await targetMember.roles.remove(removeRoleId, `Ascenso aprobado por ${reviewerMember.user.tag}`).catch(err => {
-                        console.warn("[promotions] No se pudo retirar rol anterior:", err.message);
-                    });
-                }
+        // 1. Manejo estricto de roles en Discord
+        if (newRoleId) {
+            const roleToAdd = guild.roles.cache.get(newRoleId)
+                || await guild.roles.fetch(newRoleId).catch(() => null);
+            if (!roleToAdd) {
+                throw new Error("El rol de ascenso seleccionado ya no existe en el servidor.");
             }
+            newRoleName = roleToAdd.name;
+            try {
+                await targetMember.roles.add(newRoleId, `Ascenso aprobado por ${reviewerMember.user.tag}`);
+            } catch (err) {
+                throw new Error(`No se pudo asignar el rol "${roleToAdd.name}" (verifica que el rol del bot esté por encima en jerarquía): ${err.message}`);
+            }
+        }
 
-            // Asignar nuevo rol de rango
-            if (newRoleId) {
-                const roleToAdd = guild.roles.cache.get(newRoleId);
-                if (roleToAdd) {
-                    newRoleName = roleToAdd.name;
-                    await targetMember.roles.add(newRoleId, `Ascenso aprobado por ${reviewerMember.user.tag}`).catch(err => {
-                        console.warn("[promotions] No se pudo asignar nuevo rol:", err.message);
-                    });
-                }
+        if (removeRoleId) {
+            const roleToRemove = guild.roles.cache.get(removeRoleId)
+                || await guild.roles.fetch(removeRoleId).catch(() => null);
+            if (roleToRemove) {
+                removedRoleName = roleToRemove.name;
+                await targetMember.roles.remove(removeRoleId, `Ascenso aprobado por ${reviewerMember.user.tag}`).catch(err => {
+                    console.warn("[promotions] No se pudo retirar rol anterior:", err.message);
+                });
             }
         }
 
@@ -317,7 +321,8 @@ module.exports = {
                     const msg = await ch.messages.fetch(updatedRequest.dispatch_message_id).catch(() => null);
                     if (msg) {
                         const embedsModule = require("../embeds");
-                        const { embed, components } = embedsModule.buildDispatchEmbed(updatedRequest, null, {
+                        const resolvedRank = resolveMemberRank(targetMember);
+                        const { embed, components } = embedsModule.buildDispatchEmbed(updatedRequest, resolvedRank, {
                             action: "APROBADO",
                             reviewer: reviewerMember,
                             newRoleName,
@@ -393,6 +398,10 @@ module.exports = {
             ]);
         } catch (_) {}
 
+        // Notificar al soldado
+        const targetMember = await guild.members.fetch(request.user_id).catch(() => null);
+        const resolvedRank = targetMember ? resolveMemberRank(targetMember) : null;
+
         // Actualizar despacho en Alto Mando
         if (updatedRequest.dispatch_channel_id && updatedRequest.dispatch_message_id) {
             try {
@@ -402,7 +411,7 @@ module.exports = {
                     const msg = await ch.messages.fetch(updatedRequest.dispatch_message_id).catch(() => null);
                     if (msg) {
                         const embedsModule = require("../embeds");
-                        const { embed, components } = embedsModule.buildDispatchEmbed(updatedRequest, null, {
+                        const { embed, components } = embedsModule.buildDispatchEmbed(updatedRequest, resolvedRank, {
                             action: "RECHAZADO",
                             reviewer: reviewerMember,
                             reason
@@ -414,9 +423,6 @@ module.exports = {
                 console.warn("[promotions] Error actualizando mensaje de despacho:", err.message);
             }
         }
-
-        // Notificar al soldado
-        const targetMember = await guild.members.fetch(request.user_id).catch(() => null);
         if (targetMember) {
             try {
                 const embedsModule = require("../embeds");

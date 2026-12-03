@@ -555,9 +555,18 @@ class PermissionManager {
         }
 
         // 5. Combinar roles/usuarios permitidos de cache + tablas relacionales
+        const envFallbackRoles = [];
+        if (canonicalKey === "cita") {
+            try {
+                const recCfg = require("../../modules/recruitment/config");
+                if (Array.isArray(recCfg?.instructorRoles)) envFallbackRoles.push(...recCfg.instructorRoles);
+            } catch (_) {}
+        }
+
         const allowedRoles = Array.from(new Set([
             ...(cfg.allowed_roles || []),
-            ...Array.from(this.commandRoles.get(canonicalKey) || [])
+            ...Array.from(this.commandRoles.get(canonicalKey) || []),
+            ...envFallbackRoles
         ]));
         const allowedUsers = Array.from(new Set([
             ...(cfg.allowed_users || []),
@@ -656,10 +665,12 @@ class PermissionManager {
     // MÉTODOS DE ESCRITURA (COMANDO Y ROL BIDIRECCIONALES)
     // ========================================================
 
-    async _persistFeature(featureKey, updates, actor = null, actionName = "UPDATE") {
+    async _persistFeature(featureKey, updates, actor = null, actionName = "UPDATE", { skipReload = false } = {}) {
         if (!this.db) throw new Error("Base de datos no disponible en PermissionManager.");
         const canon = resolveCanonicalKey(featureKey);
-        await this._ensureFreshCache(true);
+        if (!skipReload) {
+            await this._ensureFreshCache(true);
+        }
 
         const current = this.getFeature(canon);
         if (!current) {
@@ -732,26 +743,30 @@ class PermissionManager {
             ).catch(() => null);
         }
 
-        await this.reloadCache();
-        return this.getFeature(canon);
+        if (!skipReload) {
+            await this.reloadCache();
+        }
+        return this.getFeature(canon) || next;
     }
 
     async setRoles(featureKey, roleIds, actor = null) {
         return this._persistFeature(featureKey, { allowed_roles: uniqueStrings(roleIds) }, actor, "SET_ROLES");
     }
 
-    async addRole(featureKey, roleId, actor = null) {
+    async addRole(featureKey, roleId, actor = null, opts = {}) {
+        await this._ensureFreshCache(!opts.skipReload);
         const current = this.getFeature(featureKey);
         if (!current) throw new Error(`Función desconocida: ${featureKey}`);
         const roles = uniqueStrings([...(current.allowed_roles || []), roleId]);
-        return this._persistFeature(featureKey, { allowed_roles: roles }, actor, "ADD_ROLE");
+        return this._persistFeature(featureKey, { allowed_roles: roles }, actor, "ADD_ROLE", opts);
     }
 
-    async removeRole(featureKey, roleId, actor = null) {
+    async removeRole(featureKey, roleId, actor = null, opts = {}) {
+        await this._ensureFreshCache(!opts.skipReload);
         const current = this.getFeature(featureKey);
         if (!current) throw new Error(`Función desconocida: ${featureKey}`);
         const roles = (current.allowed_roles || []).filter(r => r !== String(roleId));
-        return this._persistFeature(featureKey, { allowed_roles: roles }, actor, "REMOVE_ROLE");
+        return this._persistFeature(featureKey, { allowed_roles: roles }, actor, "REMOVE_ROLE", opts);
     }
 
     async setUsers(featureKey, userIds, actor = null) {
@@ -759,6 +774,7 @@ class PermissionManager {
     }
 
     async addUser(featureKey, userId, actor = null) {
+        await this._ensureFreshCache(true);
         const current = this.getFeature(featureKey);
         if (!current) throw new Error(`Función desconocida: ${featureKey}`);
         const users = uniqueStrings([...(current.allowed_users || []), userId]);
@@ -766,6 +782,7 @@ class PermissionManager {
     }
 
     async removeUser(featureKey, userId, actor = null) {
+        await this._ensureFreshCache(true);
         const current = this.getFeature(featureKey);
         if (!current) throw new Error(`Función desconocida: ${featureKey}`);
         const users = (current.allowed_users || []).filter(u => u !== String(userId));
@@ -791,11 +808,15 @@ class PermissionManager {
 
             if (hasNow && !shouldHave) {
                 const nextRoles = feat.allowed_roles.filter(r => r !== cleanRole);
-                updated.push(await this._persistFeature(feat.feature_key, { allowed_roles: nextRoles }, actor, "ROLE_MATRIX_REVOKE"));
+                updated.push(await this._persistFeature(feat.feature_key, { allowed_roles: nextRoles }, actor, "ROLE_MATRIX_REVOKE", { skipReload: true }));
             } else if (!hasNow && shouldHave) {
                 const nextRoles = uniqueStrings([...(feat.allowed_roles || []), cleanRole]);
-                updated.push(await this._persistFeature(feat.feature_key, { allowed_roles: nextRoles }, actor, "ROLE_MATRIX_GRANT"));
+                updated.push(await this._persistFeature(feat.feature_key, { allowed_roles: nextRoles }, actor, "ROLE_MATRIX_GRANT", { skipReload: true }));
             }
+        }
+
+        if (updated.length > 0) {
+            await this.reloadCache();
         }
 
         return {
@@ -815,10 +836,6 @@ class PermissionManager {
         return this._persistFeature(featureKey, { enabled: enabled ? 1 : 0 }, actor, enabled ? "ENABLE" : "DISABLE");
     }
 
-    async setRequireInstitutional(featureKey, _required, actor = null) {
-        return this._persistFeature(featureKey, { require_institutional_role: 0 }, actor, "SET_INSTITUTIONAL");
-    }
-
     async setModuleRole(moduleName, roleId, action = "add", actor = null) {
         await this._ensureFreshCache(true);
         const modFeatures = this.listAllFeatures().filter(f => f.module_name === moduleName);
@@ -829,11 +846,12 @@ class PermissionManager {
         const results = [];
         for (const feat of modFeatures) {
             if (action === "add") {
-                results.push(await this.addRole(feat.feature_key, roleId, actor));
+                results.push(await this.addRole(feat.feature_key, roleId, actor, { skipReload: true }));
             } else {
-                results.push(await this.removeRole(feat.feature_key, roleId, actor));
+                results.push(await this.removeRole(feat.feature_key, roleId, actor, { skipReload: true }));
             }
         }
+        await this.reloadCache();
         return results;
     }
 

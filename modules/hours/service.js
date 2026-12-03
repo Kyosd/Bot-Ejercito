@@ -27,6 +27,9 @@ module.exports = {
     const db = bot.db;
 
     try {
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferReply({ ephemeral: true }).catch(() => null);
+      }
       // 0. Candado Institucional (Baja / Veto / Bloqueo)
       const personnelService = bot.modules?.personnel?.service;
       if (personnelService) {
@@ -101,6 +104,9 @@ module.exports = {
     const db = bot.db;
 
     try {
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferReply({ ephemeral: true }).catch(() => null);
+      }
       const active = await db.get(
         "SELECT * FROM hours_active WHERE user_id = ?",
         [userId]
@@ -159,6 +165,9 @@ module.exports = {
     const db = bot.db;
 
     try {
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferReply({ ephemeral: true }).catch(() => null);
+      }
       const active = await db.get(
         "SELECT * FROM hours_active WHERE user_id = ?",
         [userId]
@@ -234,6 +243,9 @@ module.exports = {
     const { EmbedBuilder } = require("discord.js");
 
     try {
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferReply({ ephemeral: true }).catch(() => null);
+      }
       const active = await db.get("SELECT * FROM hours_active WHERE user_id = ?", [userId]);
       const totalMinutes = await getTotalMinutes(db, userId);
       const weeklyMinutes = await weekly.getUserWeeklyMinutes(bot, userId);

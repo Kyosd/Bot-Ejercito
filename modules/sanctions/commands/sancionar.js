@@ -12,7 +12,6 @@ const service = require("../service");
 const embeds = require("../embeds");
 const logSanction = require("../logs");
 const coreConfig = require("../../../core/config");
-const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     data: new SlashCommandBuilder()

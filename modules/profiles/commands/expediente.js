@@ -22,6 +22,7 @@ module.exports = {
         ),
 
     async execute(bot, interaction) {
+        await interaction.deferReply();
         const targetUser = interaction.options.getUser("soldado") || interaction.user;
         const userId = targetUser.id;
         const db = bot.db;
@@ -30,30 +31,33 @@ module.exports = {
         const member = interaction.guild?.members.cache.get(userId)
             || await interaction.guild?.members.fetch(userId).catch(() => null);
 
-        const resolvedRank = resolveMemberRank(member);
-        const resolvedDivision = resolveMemberDivision(member, "Infantería");
+        const resolvedRank = member ? resolveMemberRank(member) : null;
+        const resolvedDivision = member ? resolveMemberDivision(member, "Infantería") : null;
 
         let profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
         if (!profile) {
+            const initRank = resolvedRank?.rank || "Recluta";
+            const initCode = resolvedRank?.code || "☆R☆";
+            const initDiv = resolvedDivision || "Infantería";
             await db.run(
                 "INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, rank_code) VALUES (?, ?, ?, ?, '[]', ?)",
-                [userId, resolvedRank.rank, resolvedDivision, Date.now(), resolvedRank.code]
+                [userId, initRank, initDiv, Date.now(), initCode]
             );
             profile = {
                 user_id: userId,
-                rank: resolvedRank.rank,
-                division: resolvedDivision,
+                rank: initRank,
+                division: initDiv,
                 joined_at: Date.now(),
                 medals: "[]",
                 notes: "",
                 display_name: null,
                 plate: null,
-                rank_code: resolvedRank.code,
+                rank_code: initCode,
                 verified_at: null,
-                institutional_status: "ACTIVE"
+                institutional_status: member ? "ACTIVE" : "INACTIVE"
             };
-        } else {
-            // Sincronizar automáticamente en BD si sus roles de Discord cambiaron
+        } else if (member && resolvedRank) {
+            // Sincronizar automáticamente en BD solo cuando el miembro sigue en el servidor
             if (profile.rank !== resolvedRank.rank || profile.rank_code !== resolvedRank.code || profile.division !== resolvedDivision) {
                 await db.run(
                     "UPDATE soldier_profiles SET rank = ?, rank_code = ?, division = ? WHERE user_id = ?",
@@ -137,8 +141,8 @@ module.exports = {
             [userId]
         ).catch(() => ({ n: 0 }));
 
-        const code = resolvedRank.code || profile.rank_code || rankCodeFor(profile.rank);
-        const rankName = resolvedRank.rank || profile.rank || "Recluta";
+        const code = resolvedRank?.code || profile.rank_code || rankCodeFor(profile.rank);
+        const rankName = resolvedRank?.rank || profile.rank || "Recluta";
         const divisionName = resolvedDivision || profile.division || "Infantería";
 
         const identity = profile.plate
@@ -174,6 +178,6 @@ module.exports = {
 
         coreConfig.applyInstitutionThumbnail(embed);
 
-        return interaction.reply({ embeds: [embed] });
+        return interaction.editReply({ embeds: [embed] });
     }
 };

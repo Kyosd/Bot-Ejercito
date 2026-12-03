@@ -1,8 +1,6 @@
 "use strict";
 
 const { SlashCommandBuilder } = require("discord.js");
-const coreConfig = require("../../../core/config");
-const { permissionManager } = require("../../../core/permissions");
 const service = require("../service");
 
 module.exports = {
@@ -21,10 +19,10 @@ module.exports = {
             return interaction.reply({ content: "Elige un canal de texto.", ephemeral: true });
         }
 
+        await interaction.deferReply({ ephemeral: true });
         await service.deployPanel(bot, channel);
-        return interaction.reply({
-            content: `<a:check:1563959567191244892> Panel de verificación listo en ${channel}.`,
-            ephemeral: true
+        return interaction.editReply({
+            content: `<a:check:1563959567191244892> Panel de verificación listo en ${channel}.`
         });
     }
 };

@@ -21,8 +21,8 @@ module.exports = {
             // ============================
             if (interaction.isButton()) {
                 if (interaction.customId === "ABSENCE_OPEN") {
-                    const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
-                    if (!allowed) return;
+                    const auth = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                    if (!auth.ok) return;
 
                     const existing = await service.isAbsent(bot, interaction.user.id);
                     if (existing) {
@@ -70,21 +70,21 @@ module.exports = {
                 }
 
                 if (interaction.customId === "ABSENCE_END_MY") {
-                    const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
-                    if (!allowed) return;
+                    const auth = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                    if (!auth.ok) return;
+
+                    await interaction.deferReply({ ephemeral: true });
 
                     const active = await service.isAbsent(bot, interaction.user.id);
                     if (!active) {
-                        return interaction.reply({
-                            content: "<a:alert:1565453809038262432> No tienes ninguna ausencia activa en este momento. Tu estado operativo ya es normal.",
-                            ephemeral: true
+                        return interaction.editReply({
+                            content: "<a:alert:1565453809038262432> No tienes ninguna ausencia activa en este momento. Tu estado operativo ya es normal."
                         });
                     }
 
                     await service.endAbsence(bot, interaction.user.id);
-                    return interaction.reply({
-                        content: "<a:success:1563959567191244892> **Reincorporación completada con éxito.**\nSe ha dado por concluido tu periodo de inactividad militar. Ya tienes habilitado el acceso para entrar en guardia, arrestos y abastecimientos.",
-                        ephemeral: true
+                    return interaction.editReply({
+                        content: "<a:success:1563959567191244892> **Reincorporación completada con éxito.**\nSe ha dado por concluido tu periodo de inactividad militar. Ya tienes habilitado el acceso para entrar en guardia, arrestos y abastecimientos."
                     });
                 }
             }
@@ -93,8 +93,10 @@ module.exports = {
             // ENVÍO DEL MODAL
             // ============================
             if (interaction.isModalSubmit() && interaction.customId === "ABSENCE_MODAL") {
-                const allowed = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
-                if (!allowed) return;
+                const auth = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
+                if (!auth.ok) return;
+
+                await interaction.deferReply({ ephemeral: true });
 
                 const reason = interaction.fields.getTextInputValue("absence_reason").trim();
                 const duration = interaction.fields.getTextInputValue("absence_duration").trim();
@@ -104,9 +106,8 @@ module.exports = {
 
                 await service.createAbsence(bot, interaction.user, combinedReason, duration);
 
-                return interaction.reply({
-                    content: `<a:success:1563959567191244892> **Reporte de ausencia militar registrado.**\n\n• **Motivo:** ${reason}\n• **Retorno estimado:** \`${duration}\`\n\n <a:alert:1565453809038262432> *Recuerda: Mientras dure tu inactividad no podrás ingresar a servicio ni registrar procedimientos operativos. Cuando vuelvas a estar disponible, pulsa 'Reincorporarme' en el panel.*`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<a:success:1563959567191244892> **Reporte de ausencia militar registrado.**\n\n• **Motivo:** ${reason}\n• **Retorno estimado:** \`${duration}\`\n\n <a:alert:1565453809038262432> *Recuerda: Mientras dure tu inactividad no podrás ingresar a servicio ni registrar procedimientos operativos. Cuando vuelvas a estar disponible, pulsa 'Reincorporarme' en el panel.*`
                 });
             }
         } catch (err) {

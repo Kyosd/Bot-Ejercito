@@ -45,13 +45,14 @@ module.exports = {
         const actor = interaction.options.getUser("soldado") || interaction.user;
         const isSelf = actor.id === interaction.user.id;
 
+        await interaction.deferReply({ ephemeral: true });
+
         // Si se registra para otro soldado, verificar permiso específico configurable
         if (!isSelf) {
             const authOther = await permissionManager.canExecute(interaction.member, "abastecer_otro", { guild: interaction.guild });
             if (!authOther.ok) {
-                return interaction.reply({
-                    content: `<:forbidden:1568246186702274733> No tienes autorización para registrar abastecimientos en nombre de otro efectivo.\n*Detalle:* ${authOther.reason}`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<:forbidden:1568246186702274733> No tienes autorización para registrar abastecimientos en nombre de otro efectivo.\n*Detalle:* ${authOther.reason}`
                 });
             }
         }
@@ -61,9 +62,8 @@ module.exports = {
         if (personnelService) {
             const block = await personnelService.isBlockedFromActivity(bot, actor.id);
             if (block.blocked) {
-                return interaction.reply({
-                    content: `<:forbidden:1568246186702274733> **Acceso Denegado:** ${isSelf ? "Tu estado institucional actual impide" : `El estado de <@${actor.id}> impide`} registrar abastecimientos (${block.reason}).`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<:forbidden:1568246186702274733> **Acceso Denegado:** ${isSelf ? "Tu estado institucional actual impide" : `El estado de <@${actor.id}> impide`} registrar abastecimientos (${block.reason}).`
                 });
             }
         }
@@ -76,7 +76,7 @@ module.exports = {
                 const msg = isSelf
                     ? `<:forbidden:1568246186702274733> **Acceso Denegado:** Cuentas con un reporte de ausencia militar activo (${abs.reason}). No puedes registrar abastecimientos hasta que te reincorpores.`
                     : `<:forbidden:1568246186702274733> **Operación Denegada:** El soldado <@${actor.id}> tiene un reporte de ausencia militar activo (${abs.reason}).`;
-                return interaction.reply({ content: msg, ephemeral: true });
+                return interaction.editReply({ content: msg });
             }
         }
 
@@ -147,15 +147,17 @@ module.exports = {
         if (interaction.guild) {
             const threadRes = await suppliesService.getOrCreateUserSupplyThread(bot, interaction.guild, actor.id);
             if (threadRes.thread?.isTextBased?.()) {
-                await threadRes.thread.send({
+                const sent = await threadRes.thread.send({
                     embeds: [embed],
                     files: evidencia.contentType?.startsWith("image/") ? [] : [evidencia]
-                });
+                }).catch(() => null);
 
-                return interaction.reply({
-                    content: `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en tu hilo personal: <#${threadRes.thread.id}>.`,
-                    ephemeral: true
-                });
+                if (sent) {
+                    const msg = isSelf
+                        ? `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en tu hilo personal: <#${threadRes.thread.id}>.`
+                        : `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en el hilo de <@${actor.id}>: <#${threadRes.thread.id}>.`;
+                    return interaction.editReply({ content: msg });
+                }
             }
         }
 
@@ -166,19 +168,20 @@ module.exports = {
                 || await interaction.guild.channels.fetch(targetChannelId).catch(() => null);
 
             if (targetChannel?.isTextBased()) {
-                await targetChannel.send({
+                const sent = await targetChannel.send({
                     embeds: [embed],
                     files: evidencia.contentType?.startsWith("image/") ? [] : [evidencia]
-                });
+                }).catch(() => null);
 
-                return interaction.reply({
-                    content: `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en <#${targetChannel.id}>.`,
-                    ephemeral: true
-                });
+                if (sent) {
+                    return interaction.editReply({
+                        content: `<:inventory:1568241632489508945> **Abastecimiento registrado con éxito.** Publicado en <#${targetChannel.id}>.`
+                    });
+                }
             }
         }
 
-        return interaction.reply({
+        return interaction.editReply({
             embeds: [embed],
             files: evidencia.contentType?.startsWith("image/") ? [] : [evidencia]
         });

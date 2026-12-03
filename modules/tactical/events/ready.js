@@ -24,11 +24,11 @@ module.exports = {
             }
 
             const channel =
-                await bot.client.channels.fetch(panelChannelId);
+                await bot.client.channels.fetch(panelChannelId).catch(() => null);
 
-            if (!channel) {
+            if (!channel || !channel.isTextBased()) {
                 return console.log(
-                    "[tactical] Canal del panel no encontrado."
+                    "[tactical] Canal del panel no encontrado o no es de texto."
                 );
             }
 

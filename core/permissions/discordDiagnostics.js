@@ -3,6 +3,13 @@
 
 const { PermissionFlagsBits, ApplicationCommandPermissionType } = require("discord.js");
 
+const COMMAND_KEY_TO_DISCORD_NAMES = {
+    tickets: ["ticket", "panel", "ticketpanel"],
+    verificacion: ["verificacion", "verificacionpanel"],
+    horas_admin: ["backup"],
+    abastecer_otro: ["abastecer"]
+};
+
 /**
  * Evalúa si un miembro tiene bloqueos nativos en Discord (fuera del bot):
  * 1) Permiso "Usar comandos de aplicación" en el servidor o en el canal actual.
@@ -50,14 +57,17 @@ async function diagnoseDiscordVisibility({ client, guild, channel, member, comma
         if (allOverwrites && allOverwrites.size > 0) {
             result.integrationOverridesCount = allOverwrites.size;
 
-            // Buscar comando por nombre si fue indicado
-            let targetCmdId = null;
-            if (commandName) {
+            // Buscar comando(s) por nombre o alias consolidado
+            const targetCmdNames = COMMAND_KEY_TO_DISCORD_NAMES[commandName] || (commandName ? [commandName] : []);
+            const targetCmdEntries = [];
+            if (targetCmdNames.length > 0) {
                 const guildCmds = guild.commands.cache.size
                     ? guild.commands.cache
                     : await guild.commands.fetch().catch(() => null);
-                const cmdObj = guildCmds?.find?.(c => c.name === commandName);
-                if (cmdObj) targetCmdId = cmdObj.id;
+                for (const cname of targetCmdNames) {
+                    const cmdObj = guildCmds?.find?.(c => c.name === cname);
+                    if (cmdObj) targetCmdEntries.push({ id: cmdObj.id, name: cname });
+                }
             }
 
             const roleIds = member.roles?.cache
@@ -110,8 +120,10 @@ async function diagnoseDiscordVisibility({ client, guild, channel, member, comma
             if (appId && allOverwrites.has(appId)) {
                 checkPermArray("Global del Bot", allOverwrites.get(appId));
             }
-            if (targetCmdId && allOverwrites.has(targetCmdId)) {
-                checkPermArray(`Comando /${commandName}`, allOverwrites.get(targetCmdId));
+            for (const entry of targetCmdEntries) {
+                if (allOverwrites.has(entry.id)) {
+                    checkPermArray(`Comando /${entry.name}`, allOverwrites.get(entry.id));
+                }
             }
 
             if (result.integrationBlocked) {

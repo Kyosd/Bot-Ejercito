@@ -12,7 +12,7 @@ const embeds = require("../embeds");
 const pendingSelections = new Map();
 
 // Limpieza periódica de sesiones incompletas (más de 30 minutos)
-setInterval(() => {
+const cleanupInterval = setInterval(() => {
     const now = Date.now();
     for (const [key, value] of pendingSelections.entries()) {
         if (now - value.timestamp > 30 * 60 * 1000) {
@@ -20,6 +20,7 @@ setInterval(() => {
         }
     }
 }, 10 * 60 * 1000);
+cleanupInterval.unref?.();
 
 async function checkManagePermission(member, guild = null) {
     if (!member) return false;
@@ -160,6 +161,13 @@ module.exports = {
 
                 // D. BOTÓN DE ALTO MANDO: CANCELAR GESTIÓN
                 if (customId.startsWith("PROMO_CANCEL_MANAGE:")) {
+                    const canManage = await checkManagePermission(interaction.member, interaction.guild);
+                    if (!canManage) {
+                        return await interaction.reply({
+                            content: "<:forbidden:1568246186702274733> No dispones de permisos para cancelar la gestión de ascensos.",
+                            ephemeral: true
+                        });
+                    }
                     const requestId = parseInt(customId.split(":")[1], 10);
                     pendingSelections.delete(`${interaction.user.id}:${requestId}`);
                     return await interaction.update({
@@ -231,12 +239,31 @@ module.exports = {
 
                 // A. SELECCIÓN DE NUEVO ROL DE RANGO
                 if (customId.startsWith("PROMO_SELECT_NEW:")) {
+                    const canManage = await checkManagePermission(interaction.member, interaction.guild);
+                    if (!canManage) {
+                        return await interaction.reply({
+                            content: "<:forbidden:1568246186702274733> No dispones de permisos para gestionar ascensos.",
+                            ephemeral: true
+                        });
+                    }
+
                     const requestId = parseInt(customId.split(":")[1], 10);
                     const sessionKey = `${interaction.user.id}:${requestId}`;
-                    const currentSession = pendingSelections.get(sessionKey) || { timestamp: Date.now() };
+                    let currentSession = pendingSelections.get(sessionKey);
+                    if (!currentSession) {
+                        const req = await promotionsService.getRequestById(bot.db, requestId);
+                        const tm = req ? await interaction.guild.members.fetch(req.user_id).catch(() => null) : null;
+                        const rr = tm ? resolveMemberRank(tm) : null;
+                        currentSession = {
+                            newRoleId: null,
+                            removeRoleId: rr?.role?.id || null,
+                            timestamp: Date.now()
+                        };
+                    }
 
                     const selectedRoleId = interaction.values[0];
                     currentSession.newRoleId = selectedRoleId;
+                    currentSession.timestamp = Date.now();
                     pendingSelections.set(sessionKey, currentSession);
 
                     const role = interaction.guild.roles.cache.get(selectedRoleId);
@@ -249,12 +276,21 @@ module.exports = {
 
                 // B. SELECCIÓN DE ROL ANTERIOR A RETIRAR
                 if (customId.startsWith("PROMO_SELECT_REMOVE:")) {
+                    const canManage = await checkManagePermission(interaction.member, interaction.guild);
+                    if (!canManage) {
+                        return await interaction.reply({
+                            content: "<:forbidden:1568246186702274733> No dispones de permisos para gestionar ascensos.",
+                            ephemeral: true
+                        });
+                    }
+
                     const requestId = parseInt(customId.split(":")[1], 10);
                     const sessionKey = `${interaction.user.id}:${requestId}`;
                     const currentSession = pendingSelections.get(sessionKey) || { timestamp: Date.now() };
 
                     const selectedRoleId = interaction.values[0] || null;
                     currentSession.removeRoleId = selectedRoleId;
+                    currentSession.timestamp = Date.now();
                     pendingSelections.set(sessionKey, currentSession);
 
                     if (selectedRoleId) {

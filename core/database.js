@@ -73,9 +73,12 @@ class Database {
                 user_id TEXT PRIMARY KEY,
                 start ${intBig} NOT NULL,
                 paused_at ${intBig} DEFAULT NULL,
-                total_paused INTEGER DEFAULT 0
+                total_paused ${intBig} DEFAULT 0
             );
         `);
+        if (isPg) {
+            try { await this.exec("ALTER TABLE hours_active ALTER COLUMN total_paused TYPE BIGINT;"); } catch (_) {}
+        }
 
         await this.exec(`
             CREATE TABLE IF NOT EXISTS hours_sessions (
@@ -301,34 +304,6 @@ class Database {
         try { await this.exec("ALTER TABLE tickets ADD COLUMN option_id INTEGER DEFAULT NULL;"); } catch (_) {}
         try { await this.exec("ALTER TABLE tickets ADD COLUMN option_name TEXT DEFAULT NULL;"); } catch (_) {}
 
-        // 6. SECCIONES Y PANELES DE TICKETS PERSONALIZADOS
-        await this.exec(`
-            CREATE TABLE IF NOT EXISTS ticket_sections (
-                id ${pkAuto},
-                name TEXT NOT NULL,
-                category_name TEXT DEFAULT NULL,
-                panel_channel_id TEXT NOT NULL,
-                panel_message_id TEXT DEFAULT NULL,
-                discord_category_id TEXT DEFAULT NULL,
-                role_id TEXT DEFAULT NULL,
-                button_label TEXT DEFAULT 'Abrir Ticket',
-                button_emoji TEXT DEFAULT '📩',
-                embed_title TEXT NOT NULL,
-                embed_description TEXT NOT NULL,
-                embed_color TEXT DEFAULT '#2d5a27',
-                embed_image TEXT DEFAULT NULL,
-                embed_thumbnail TEXT DEFAULT NULL,
-                created_by TEXT NOT NULL,
-                created_at ${intBig} NOT NULL
-            );
-        `);
-
-        try {
-            await this.exec("ALTER TABLE ticket_sections ADD COLUMN category_name TEXT DEFAULT NULL;");
-        } catch (_) {}
-
-        try { await this.exec("ALTER TABLE verification_requests ADD COLUMN rejection_reason TEXT DEFAULT NULL"); } catch (_) {}
-
         const profileAlters = [
             "ALTER TABLE soldier_profiles ADD COLUMN display_name TEXT DEFAULT NULL",
             "ALTER TABLE soldier_profiles ADD COLUMN plate TEXT DEFAULT NULL",
@@ -359,6 +334,8 @@ class Database {
                 rejection_reason TEXT DEFAULT NULL
             );
         `);
+
+        try { await this.exec("ALTER TABLE verification_requests ADD COLUMN rejection_reason TEXT DEFAULT NULL"); } catch (_) {}
 
         await this.exec(`
             CREATE TABLE IF NOT EXISTS arrests (

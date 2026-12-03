@@ -111,7 +111,7 @@ module.exports = {
       const embed = new EmbedBuilder()
         .setColor(config.colors.embed)
         .setTitle("<a:eye:1565453450286866662> Contingente Actual en Servicio")
-        .setDescription(desc)
+        .setDescription(desc.slice(0, 4000))
         .setFooter({ text: config.system.footer });
 
       return safeReply(interaction, { embeds: [embed], ephemeral: true });
@@ -165,26 +165,28 @@ module.exports = {
     const guard = await generalGuard(interaction);
     if (!guard.ok) return safeReply(interaction, guard.payload);
 
+    await interaction.deferUpdate();
     await bot.db.run("DELETE FROM hours_active");
     await bot.db.run("DELETE FROM hours_sessions");
 
     await logs.resetAll(bot, interaction.user);
     await refreshLive(bot);
 
-    return safeReply(interaction, {
+    return interaction.editReply({
       content: "<:ok:1565454275147071558> **Operación ejecutada:** Todas las horas y servicios activos han sido reseteados exitosamente.",
       components: [],
-      embeds: [],
-      ephemeral: true
+      embeds: []
     });
   },
 
   async cancelResetAll(bot, interaction) {
-    return safeReply(interaction, {
+    const guard = await generalGuard(interaction);
+    if (!guard.ok) return safeReply(interaction, guard.payload);
+
+    return interaction.update({
       content: "<a:check:1563959567191244892> Operación de reseteo cancelada. Ningún dato fue alterado.",
       components: [],
-      embeds: [],
-      ephemeral: true
+      embeds: []
     });
   },
 
@@ -332,7 +334,12 @@ module.exports = {
     // BLOCK
     if (action === "BLOCK") {
       await db.run(
-        "INSERT INTO hours_blocked (user_id, reason, blocked_by, blocked_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET reason = excluded.reason",
+        `INSERT INTO hours_blocked (user_id, reason, blocked_by, blocked_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           reason = excluded.reason,
+           blocked_by = excluded.blocked_by,
+           blocked_at = excluded.blocked_at`,
         [userId, "Bloqueado por orden de Mando", interaction.user.id, Date.now()]
       );
       await logs.block(bot, interaction.user, userId);
@@ -377,6 +384,7 @@ module.exports = {
     }
 
     const now = Date.now();
+    await interaction.deferReply({ ephemeral: true });
 
     if (action === "ADD_HOURS") {
       await db.run(
@@ -385,6 +393,7 @@ module.exports = {
       );
 
       await logs.manualAdd(bot, interaction.user, userId, minutes);
+      await refreshLive(bot);
 
       return safeReply(interaction, {
         content: `<:added:1565461915306565784> Se han añadido **${minutes} minutos** al expediente de <@${userId}>.`,
@@ -401,6 +410,7 @@ module.exports = {
       );
 
       await logs.manualRemove(bot, interaction.user, userId, minutes);
+      await refreshLive(bot);
 
       return safeReply(interaction, {
         content: `<:removed:1565467203623460934> Se han restado **${minutes} minutos** al expediente de <@${userId}>.`,

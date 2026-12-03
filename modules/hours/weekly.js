@@ -13,13 +13,6 @@ function hm(minutes) {
 
 module.exports = {
     async ensureMeta(bot) {
-        await bot.db.run(`
-            CREATE TABLE IF NOT EXISTS hours_meta (
-                key TEXT PRIMARY KEY,
-                value TEXT
-            )
-        `);
-
         const row = await bot.db.get(
             "SELECT value FROM hours_meta WHERE key = 'weekly_reset_at'"
         );
@@ -45,7 +38,7 @@ module.exports = {
         const resetAt = lastSunday.getTime();
 
         await bot.db.run(
-            "INSERT INTO hours_meta (key, value) VALUES ('weekly_reset_at', ?)",
+            "INSERT INTO hours_meta (key, value) VALUES ('weekly_reset_at', ?) ON CONFLICT(key) DO NOTHING",
             [resetAt]
         );
 
@@ -304,16 +297,17 @@ module.exports = {
             }).join("\n");
         }
 
+        const disciplineBody =
+            "📌 **Normativa:** Las advertencias disciplinarias son **acumulativas y no se eliminan** en el cierre semanal para preservar el historial del expediente.\n\n" +
+            "**⚠️ Censo de Advertencias Militares Activas:**\n" +
+            disciplineDesc + "\n\n" +
+            "**📄 Sanciones Aplicadas en esta Semana:**\n" +
+            weekSanctionsDesc;
+
         const disciplineEmbed = new EmbedBuilder()
             .setColor(data.activeWarnings.length > 0 ? coreConfig.colors.warning : coreConfig.colors.success)
             .setTitle("⚖️ ESTADO DISCIPLINARIO Y REGISTRO DE AUSENCIAS")
-            .setDescription(
-                "📌 **Normativa:** Las advertencias disciplinarias son **acumulativas y no se eliminan** en el cierre semanal para preservar el historial del expediente.\n\n" +
-                "**⚠️ Censo de Advertencias Militares Activas:**\n" +
-                disciplineDesc + "\n\n" +
-                "**📄 Sanciones Aplicadas en esta Semana:**\n" +
-                weekSanctionsDesc
-            )
+            .setDescription(disciplineBody.slice(0, 4096))
             .addFields(
                 { name: "📋 Novedades y Permisos de Ausencia", value: absencesDesc.slice(0, 1024), inline: false }
             )
@@ -323,15 +317,20 @@ module.exports = {
     },
 
     async generate(bot, auto = false, interaction = null, privateForGeneral = false) {
+        if (interaction && !interaction.deferred && !interaction.replied) {
+            await interaction.deferReply({ ephemeral: Boolean(privateForGeneral) }).catch(() => null);
+        }
+
         const resetAt = await this.ensureMeta(bot);
         const data = await this.collectWeeklyData(bot, resetAt);
 
         const hasActivity = data.hoursRows.length > 0 || data.totalArrests > 0 || data.totalSuppliesUnits > 0 || data.weekSanctions.length > 0;
         if (!hasActivity && interaction) {
-            return interaction.reply({
+            const payload = {
                 content: "ℹ️ No se ha registrado actividad (horas, arrestos ni suministros) desde el último cierre semanal.",
                 ephemeral: true
-            });
+            };
+            return interaction.deferred ? interaction.editReply(payload) : interaction.reply(payload);
         }
 
         const embeds = this.buildWeeklyEmbeds(data);
@@ -340,8 +339,6 @@ module.exports = {
         if (auto) {
             const now = new Date();
             const minuteKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${now.getMinutes()}`;
-            const last = await this._getLastAutoRunMinute(bot);
-            if (last === minuteKey) return;
 
             const channelId = config.channels.report || coreConfig.channels.report;
             if (!channelId) return;
@@ -363,7 +360,7 @@ module.exports = {
 
         // Envío Manual Privado para General (Previsualización)
         if (interaction && privateForGeneral) {
-            await interaction.reply({ embeds, ephemeral: true });
+            await (interaction.deferred ? interaction.editReply({ embeds }) : interaction.reply({ embeds, ephemeral: true }));
             await logs.weeklyReport(bot, false, interaction.user);
             return;
         }
@@ -377,12 +374,12 @@ module.exports = {
 
             if (targetChannel && targetChannel.id !== interaction.channelId && targetChannel.isTextBased()) {
                 await targetChannel.send({ embeds });
-                await interaction.reply({
-                    content: `✅ **Cierre semanal emitido exitosamente.** Publicado en <#${targetChannel.id}>.`,
-                    ephemeral: true
-                });
+                const payload = {
+                    content: `✅ **Cierre semanal emitido exitosamente.** Publicado en <#${targetChannel.id}>.`
+                };
+                await (interaction.deferred ? interaction.editReply(payload) : interaction.reply({ ...payload, ephemeral: true }));
             } else {
-                await interaction.reply({ embeds, ephemeral: false });
+                await (interaction.deferred ? interaction.editReply({ embeds }) : interaction.reply({ embeds, ephemeral: false }));
             }
 
             // Actualizar reinicio de la semana para el nuevo ciclo

@@ -57,7 +57,7 @@ module.exports = {
                 const title = levelDef ? levelDef.name : (x.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${x.warning_number}/4`);
                 const revoked = x.status === "REVOKED" ? " ~~[ANULADA]~~" : "";
                 const fineTxt = x.fine_percentage > 0 ? ` [Multa: ${x.fine_percentage}%]` : "";
-                const obsTxt = x.observation_until ? " [En observación]" : "";
+                const obsTxt = (x.observation_until && Number(x.observation_until) > Date.now()) ? " [En observación]" : "";
                 return `• **${title}${revoked}** — ${x.reason}${fineTxt}${obsTxt} (${date})`;
             })
             .join("\n");
@@ -168,7 +168,7 @@ module.exports = {
                 },
                 {
                     name: "2. ⚠️ Rol de Llamado de Atención",
-                    value: resolveRole(roles.call) + "\n*(Llamado verbal, 1.er grado y 2.º grado)*",
+                    value: resolveRole(roles.call) + "\n*(Conteo 1/4 en historial disciplinario)*",
                     inline: false
                 },
                 {

@@ -176,74 +176,85 @@ async function handleButton(bot, interaction) {
 // MODAL SUBMIT
 // ============================================================
 async function handleModal(bot, interaction) {
-    const id = interaction.customId;
-    const channelId = id.split("_")[2];
-    const channel = interaction.guild?.channels?.cache?.get(channelId) ||
-        await interaction.guild?.channels?.fetch(channelId).catch(() => null);
-
-    if (!channel || !channel.isTextBased()) {
-        return interaction.reply({ content: "<a:alert:1565453809038262432> Error: canal militar no encontrado o no es de texto.", ephemeral: true });
-    }
-
-    // Embed decorado
-    if (id.startsWith("scmodal_submit_")) {
-        const title = interaction.fields.getTextInputValue("msg_title").trim();
-        const content = interaction.fields.getTextInputValue("msg_content").trim();
-        const imageUrl = interaction.fields.getTextInputValue("msg_image")?.trim() || null;
-        const thumbUrl = interaction.fields.getTextInputValue("msg_thumb")?.trim() || null;
-        const footerText = interaction.fields.getTextInputValue("msg_footer")?.trim() || null;
-
-        const embedColor = config?.embedColor || coreConfig.colors.militaryGold || "#2d5a27";
-
-        const embed = new EmbedBuilder()
-            .setColor(embedColor)
-            .setTitle(`🎖️ ${title}`)
-            .setDescription(content)
-            .setTimestamp();
-
-        // Footer táctico personalizado
-        if (footerText) {
-            embed.setFooter({
-                text: `${footerText} • Emitido por ${interaction.user.tag || interaction.user.username}`,
-                iconURL: coreConfig.institutionShieldUrl || undefined
-            });
-        } else {
-            embed.setFooter({
-                text: `Comando General • Emitido por ${interaction.user.tag || interaction.user.username}`,
-                iconURL: coreConfig.institutionShieldUrl || undefined
-            });
-        }
-
-        // Imagen principal
-        if (imageUrl && isValidHttpUrl(imageUrl)) {
-            embed.setImage(imageUrl);
-        }
-
-        // Miniatura
-        if (thumbUrl && isValidHttpUrl(thumbUrl)) {
-            embed.setThumbnail(thumbUrl);
-        } else {
-            coreConfig.applyInstitutionThumbnail(embed);
-        }
-
-        await channel.send({ embeds: [embed] });
-
+    if (!(await canSend(interaction.member ?? interaction.user))) {
         return interaction.reply({
-            content: `<a:check:1563959567191244892> **Comunicado oficial decorado transmitido con éxito en** <#${channelId}>.`,
+            content: "<:forbidden:1568246186702274733> No tienes autorización para emitir comunicados oficiales.",
             ephemeral: true
         });
     }
 
-    // Normal
-    if (id.startsWith("scnormal_submit_")) {
-        const content = interaction.fields.getTextInputValue("msg_content");
+    await interaction.deferReply({ ephemeral: true });
 
-        await channel.send(content);
+    try {
+        const id = interaction.customId;
+        const channelId = id.split("_")[2];
+        const channel = interaction.guild?.channels?.cache?.get(channelId) ||
+            await interaction.guild?.channels?.fetch(channelId).catch(() => null);
 
-        return interaction.reply({
-            content: `<a:check:1563959567191244892> **Mensaje transmitido con éxito en** <#${channelId}>.`,
-            ephemeral: true
-        });
+        if (!channel || !channel.isTextBased()) {
+            return interaction.editReply({ content: "<a:alert:1565453809038262432> Error: canal militar no encontrado o no es de texto." });
+        }
+
+        // Embed decorado
+        if (id.startsWith("scmodal_submit_")) {
+            const title = interaction.fields.getTextInputValue("msg_title").trim().slice(0, 250);
+            const content = interaction.fields.getTextInputValue("msg_content").trim().slice(0, 4096);
+            const imageUrl = interaction.fields.getTextInputValue("msg_image")?.trim() || null;
+            const thumbUrl = interaction.fields.getTextInputValue("msg_thumb")?.trim() || null;
+            const footerText = interaction.fields.getTextInputValue("msg_footer")?.trim() || null;
+
+            const embedColor = config?.embedColor || coreConfig.colors.militaryGold || "#2d5a27";
+
+            const embed = new EmbedBuilder()
+                .setColor(embedColor)
+                .setTitle(`🎖️ ${title}`)
+                .setDescription(content)
+                .setTimestamp();
+
+            if (footerText) {
+                embed.setFooter({
+                    text: `${footerText} • Emitido por ${interaction.user.tag || interaction.user.username}`.slice(0, 2048),
+                    iconURL: coreConfig.institutionShieldUrl || undefined
+                });
+            } else {
+                embed.setFooter({
+                    text: `Comando General • Emitido por ${interaction.user.tag || interaction.user.username}`.slice(0, 2048),
+                    iconURL: coreConfig.institutionShieldUrl || undefined
+                });
+            }
+
+            if (imageUrl && isValidHttpUrl(imageUrl)) {
+                embed.setImage(imageUrl);
+            }
+
+            if (thumbUrl && isValidHttpUrl(thumbUrl)) {
+                embed.setThumbnail(thumbUrl);
+            } else {
+                coreConfig.applyInstitutionThumbnail(embed);
+            }
+
+            await channel.send({ embeds: [embed] });
+
+            return interaction.editReply({
+                content: `<a:check:1563959567191244892> **Comunicado oficial decorado transmitido con éxito en** <#${channelId}>.`
+            });
+        }
+
+        // Normal
+        if (id.startsWith("scnormal_submit_")) {
+            const content = interaction.fields.getTextInputValue("msg_content").slice(0, 2000);
+
+            await channel.send(content);
+
+            return interaction.editReply({
+                content: `<a:check:1563959567191244892> **Mensaje transmitido con éxito en** <#${channelId}>.`
+            });
+        }
+    } catch (err) {
+        console.error("[sendCenter handleModal] Error:", err);
+        return interaction.editReply({
+            content: `<:forbidden:1568246186702274733> No se pudo enviar el comunicado al canal: ${err.message}`
+        }).catch(() => null);
     }
 }
 
@@ -252,8 +263,6 @@ async function handleModal(bot, interaction) {
 // ============================================================
 module.exports = {
     name: "sendCenter",
-    commands: [require("./commands/sendcenter.js")],
-    events: [require("./events/interaction.js")],
 
     onLoad(bot) {
         config = require("./config.js");

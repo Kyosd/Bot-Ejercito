@@ -35,19 +35,6 @@ module.exports = {
     },
 
     /**
-     * Botón para abrir el formulario de una fase específica (solo compatibilidad)
-     */
-    buildPhaseButton(phase, processId) {
-        return new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setCustomId(`RECRUIT_OPEN_MODAL:${phase}:${processId}`)
-                .setLabel(`COMPLETAR FORMULARIO - FASE ${phase}`)
-                .setStyle(ButtonStyle.Success)
-                .setEmoji("📝")
-        );
-    },
-
-    /**
      * Embed publicado en el ticket cuando el aspirante pasa a Fase 2 o Fase 3
      */
     phaseReadyEmbed(process, phase, applicant, actorMember = null, submissionId = null) {
@@ -90,27 +77,7 @@ module.exports = {
     },
 
     /**
-     * Confirmación en el ticket cuando el aspirante envía un formulario
-     */
-    phaseCompletedEmbed(process, phase, applicant) {
-        return new EmbedBuilder()
-            .setColor(config.colors.success)
-            .setTitle(`✅ FORMULARIO DE FASE ${phase} COMPLETADO`)
-            .setDescription(
-                `Has completado satisfactoriamente el cuestionario de la **Fase ${phase}**, <@${applicant.id}>.\n\n` +
-                "Tus respuestas han sido registradas en el sistema institucional y notificadas al canal centralizado de instructores (`gestion-de-citas`).\n" +
-                "Por favor permanece atento a este canal para recibir los detalles de la fecha, hora y lugar de tu cita de evaluación."
-            )
-            .addFields(
-                { name: "📌 Fase Finalizada", value: `Fase ${phase}`, inline: true },
-                { name: "⏳ Estado de Cita", value: "`PENDIENTE DE ASIGNACIÓN`", inline: true }
-            )
-            .setFooter({ text: `Expediente #${process.id} • Ejército Nacional`, iconURL: config.shieldUrl })
-            .setTimestamp();
-    },
-
-    /**
-     * Embed publicado en el canal centralizado "gestion-de-citas" para cada fase completada
+     * Embed publicado en el canal centralizado "gestion-de-citas" para la solicitud de cita
      */
     appointmentRequestEmbed(submission, process, applicant, appointment = null, logs = []) {
         let answers = [];
@@ -338,8 +305,10 @@ module.exports = {
                 return `• **Fase 1 (Formulario Ticket):** \`COMPLETADA\``;
             }
             if (phaseNum === 2) {
-                const reached2 = currentPhase >= 2 || Boolean(sub);
-                return `• **Fase 2 (Pase Intermedio):** \`${reached2 ? "APROBADA" : "PENDIENTE"}\``;
+                if (sub) return `• **Fase 2 (Pase Intermedio):** \`APROBADA\``;
+                return currentPhase >= 3
+                    ? `• **Fase 2 (Pase Intermedio):** \`OMITIDA (Pase directo a Fase 3)\``
+                    : `• **Fase 2 (Pase Intermedio):** \`PENDIENTE\``;
             }
             if (!sub && currentPhase < 3) return `• **Fase 3 (Cita):** \`PENDIENTE\``;
             const appt = sub ? appointments.find(a => a.submission_id === sub.id) : null;

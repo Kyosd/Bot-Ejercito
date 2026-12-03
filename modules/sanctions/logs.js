@@ -24,8 +24,9 @@ module.exports = async function logSanction(
     // Canal de logs
     if (!cfg.logsChannel) return;
 
-    const logsChannel = bot.client.channels.cache.get(cfg.logsChannel);
-    if (!logsChannel) return;
+    const logsChannel = bot.client.channels.cache.get(cfg.logsChannel)
+        || await bot.client.channels.fetch(cfg.logsChannel).catch(() => null);
+    if (!logsChannel?.isTextBased()) return;
 
     const embed = new EmbedBuilder()
         .setColor(cfg.colors.log)

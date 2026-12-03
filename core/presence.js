@@ -56,6 +56,7 @@ module.exports = {
         bot._presenceInterval = setInterval(() => {
             tick().catch(() => {});
         }, 20000);
+        bot._presenceInterval.unref?.();
         console.log("[PRESENCE] Estados rotativos activos.");
     }
 };

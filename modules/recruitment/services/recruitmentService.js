@@ -20,12 +20,12 @@ module.exports = {
     },
 
     /**
-     * Obtiene el proceso de reclutamiento asociado a un canal de ticket
+     * Obtiene el proceso de reclutamiento activo asociado a un canal de ticket
      */
     async getProcessByTicketChannel(db, channelId) {
         return db.get(
             `SELECT * FROM recruitment_processes
-             WHERE channel_id = ?
+             WHERE channel_id = ? AND status NOT IN ('APROBADO', 'RECHAZADO', 'CANCELADO')
              ORDER BY id DESC LIMIT 1`,
             [channelId]
         );
@@ -119,53 +119,6 @@ module.exports = {
         }
 
         return process;
-    },
-
-    /**
-     * Mantiene compatibilidad si algún botón antiguo de formulario sigue abierto en tickets viejos
-     */
-    async submitPhaseForm(bot, processId, phase, answers, user) {
-        const db = bot.db;
-        const process = await this.getProcessById(db, processId);
-        if (!process) throw new Error("Proceso de reclutamiento no encontrado.");
-
-        if (process.applicant_id !== user.id) {
-            throw new Error("Solo el aspirante asignado a este expediente puede completar los formularios.");
-        }
-
-        const existingSub = await db.get(
-            "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = ?",
-            [process.id, phase]
-        );
-        if (existingSub) {
-            throw new Error(`Ya se registró anteriormente la Fase ${phase}.`);
-        }
-
-        const now = Date.now();
-        await db.run(
-            `INSERT INTO recruitment_phase_submissions (
-                process_id, applicant_id, phase, answers_json, submitted_at, status
-            ) VALUES (?, ?, ?, ?, ?, 'PENDIENTE_ASIGNACION')`,
-            [process.id, user.id, phase, JSON.stringify(answers), now]
-        );
-
-        const newSubmission = await db.get(
-            "SELECT * FROM recruitment_phase_submissions WHERE process_id = ? AND phase = ? ORDER BY id DESC LIMIT 1",
-            [process.id, phase]
-        );
-
-        await db.run(
-            `UPDATE recruitment_processes SET status = ?, updated_at = ? WHERE id = ?`,
-            [`FASE_${phase}_COMPLETADA`, now, process.id]
-        );
-
-        try {
-            await appointmentService.publishAppointmentRequest(bot, newSubmission.id);
-        } catch (err) {
-            console.error(`[recruitment] Error publicando solicitud de cita #${newSubmission.id}:`, err);
-        }
-
-        return newSubmission;
     },
 
     /**
@@ -310,6 +263,9 @@ module.exports = {
         const db = bot.db;
         const process = await this.getProcessById(db, processId);
         if (!process) throw new Error("Proceso de reclutamiento no encontrado.");
+        if (["APROBADO", "RECHAZADO", "CANCELADO"].includes(process.status)) {
+            throw new Error(`El expediente #${process.id} ya está cerrado con estado \`${process.status}\`.`);
+        }
 
         const now = Date.now();
         await db.run(
@@ -348,6 +304,9 @@ module.exports = {
         const db = bot.db;
         const process = await this.getProcessById(db, processId);
         if (!process) throw new Error("Proceso de reclutamiento no encontrado.");
+        if (["APROBADO", "RECHAZADO", "CANCELADO"].includes(process.status)) {
+            throw new Error(`El expediente #${process.id} ya fue finalizado con estado \`${process.status}\`.`);
+        }
 
         const cleanDecision = decision.toUpperCase();
         if (!["APROBADO", "RECHAZADO"].includes(cleanDecision)) {
@@ -362,7 +321,7 @@ module.exports = {
             [cleanDecision, now, actorMember.id, reason, now, process.id]
         );
 
-        // Si el aspirante fue APROBADO, otorgarle automáticamente el rol institucional de la facción
+        // Si el aspirante fue APROBADO y existe rol de ingreso configurado en VERIFIED_ROLE_IDS, asignarlo
         let roleAssigned = false;
         if (cleanDecision === "APROBADO") {
             try {
@@ -370,10 +329,10 @@ module.exports = {
                 const member = await guild.members.fetch(process.applicant_id).catch(() => null);
                 if (member) {
                     const coreConfig = require("../../../core/config");
-                    const roleToAssign = coreConfig.roles?.ejercitoNacional || (coreConfig.roles?.verifiedRoleIds?.[0]);
+                    const roleToAssign = coreConfig.roles?.verifiedRoleIds?.[0] || coreConfig.roles?.institutionalRoleIds?.[0] || null;
                     if (roleToAssign) {
-                        await member.roles.add(roleToAssign).catch(() => null);
-                        roleAssigned = true;
+                        const added = await member.roles.add(roleToAssign).then(() => true).catch(() => false);
+                        roleAssigned = added;
                     }
                     if (Array.isArray(coreConfig.roles?.unverifiedRoleIds)) {
                         for (const unvId of coreConfig.roles.unverifiedRoleIds) {
@@ -383,11 +342,20 @@ module.exports = {
                         }
                     }
 
-                    // Registrar o activar perfil de soldado
+                    // Registrar o reactivar perfil de soldado limpiando datos de bajas previas
                     await db.run(
-                        `INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, display_name, institutional_status)
-                         VALUES (?, 'Soldado Regular', 'Ejército Nacional', ?, '[]', ?, 'ACTIVE')
-                         ON CONFLICT(user_id) DO UPDATE SET institutional_status = 'ACTIVE'`,
+                        `INSERT INTO soldier_profiles (
+                            user_id, rank, division, joined_at, medals, display_name,
+                            institutional_status, discharged_at, discharged_by, discharge_reason, discharge_type
+                         ) VALUES (?, 'Recluta', 'Infantería', ?, '[]', ?, 'ACTIVE', NULL, NULL, NULL, NULL)
+                         ON CONFLICT(user_id) DO UPDATE SET
+                            rank = 'Recluta',
+                            division = 'Infantería',
+                            institutional_status = 'ACTIVE',
+                            discharged_at = NULL,
+                            discharged_by = NULL,
+                            discharge_reason = NULL,
+                            discharge_type = NULL`,
                         [process.applicant_id, now, member.displayName || process.applicant_tag || "Soldado"]
                     ).catch(() => null);
                 }

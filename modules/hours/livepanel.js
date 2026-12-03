@@ -63,6 +63,7 @@ module.exports = {
     const seconds = Math.max(10, Number(config.livePanel.refreshSeconds) || 20);
     if (this._interval) clearInterval(this._interval);
     this._interval = setInterval(() => this.update(bot), seconds * 1000);
+    this._interval.unref?.();
 
     console.log(`[hours livePanel] Dashboard en vivo cada ${seconds}s.`);
   },
@@ -89,7 +90,8 @@ module.exports = {
       this._busy = false;
       if (this._pending) {
         this._pending = false;
-        setTimeout(() => this.update(bot), 500);
+        const t = setTimeout(() => this.update(bot), 500);
+        t.unref?.();
       }
     }
   }

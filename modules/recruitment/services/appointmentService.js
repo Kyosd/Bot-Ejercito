@@ -69,9 +69,15 @@ module.exports = {
         const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
         if (!process) throw new Error(`Proceso #${sub.process_id} no encontrado.`);
 
-        const guild = bot.client.guilds.cache.first ?
-            bot.client.guilds.cache.first() :
-            (bot.client.guilds.cache.values ? bot.client.guilds.cache.values().next().value : null);
+        const ticketCh = process.channel_id
+            ? (bot.client.channels.cache.get(process.channel_id) || await bot.client.channels.fetch(process.channel_id).catch(() => null))
+            : null;
+        const coreConfig = require("../../../core/config");
+        const guildsCache = bot.client.guilds?.cache;
+        const guild = ticketCh?.guild
+            || guildsCache?.get?.(coreConfig.guildId)
+            || (typeof guildsCache?.first === "function" ? guildsCache.first() : guildsCache?.values?.().next?.().value)
+            || null;
         if (!guild) return;
 
         const apptChannel = await this.getAppointmentChannel(guild, bot);
@@ -271,6 +277,9 @@ module.exports = {
         const db = bot.db;
         const sub = await db.get("SELECT * FROM recruitment_phase_submissions WHERE id = ?", [submissionId]);
         if (!sub) throw new Error("Solicitud no encontrada.");
+        if (!["PENDIENTE_ASIGNACION", "CITA_CANCELADA"].includes(sub.status)) {
+            throw new Error(`Esta solicitud ya tiene estado \`${sub.status}\` y no puede volver a asignarse.`);
+        }
 
         const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
         if (!process) throw new Error("Proceso no encontrado.");
@@ -351,6 +360,9 @@ module.exports = {
 
         const appt = await db.get("SELECT * FROM recruitment_appointments WHERE id = ?", [sub.appointment_id]);
         if (!appt) throw new Error("No existe una cita activa para aplazar.");
+        if (!["CITA_ASIGNADA", "CITA_APLAZADA"].includes(appt.status)) {
+            throw new Error(`No puedes aplazar una cita en estado \`${appt.status}\`.`);
+        }
 
         const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
         const now = Date.now();
@@ -419,6 +431,9 @@ module.exports = {
 
         const appt = await db.get("SELECT * FROM recruitment_appointments WHERE id = ?", [sub.appointment_id]);
         if (!appt) throw new Error("No existe una cita activa para cancelar.");
+        if (!["CITA_ASIGNADA", "CITA_APLAZADA"].includes(appt.status)) {
+            throw new Error(`No puedes cancelar una cita en estado \`${appt.status}\`.`);
+        }
 
         const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
         const now = Date.now();
@@ -472,9 +487,15 @@ module.exports = {
 
         const appt = await db.get("SELECT * FROM recruitment_appointments WHERE id = ?", [sub.appointment_id]);
         if (!appt) throw new Error("No existe una cita activa para concluir.");
+        if (!["CITA_ASIGNADA", "CITA_APLAZADA"].includes(appt.status)) {
+            throw new Error(`Esta cita ya se encuentra en estado \`${appt.status}\`.`);
+        }
 
         const process = await db.get("SELECT * FROM recruitment_processes WHERE id = ?", [sub.process_id]);
         const now = Date.now();
+        const finalObservations = (data.observations && String(data.observations).trim())
+            ? String(data.observations).trim()
+            : (appt.observations || "Cita realizada exitosamente");
 
         // 1. Guardar log histórico
         await db.run(
@@ -482,13 +503,13 @@ module.exports = {
                 appointment_id, submission_id, action, performed_by,
                 old_date, new_date, observations, created_at
             ) VALUES (?, ?, 'COMPLETED', ?, ?, ?, ?, ?)`,
-            [appt.id, sub.id, actorMember.id, appt.appointment_date, appt.appointment_date, data.observations || "Cita realizada exitosamente", now]
+            [appt.id, sub.id, actorMember.id, appt.appointment_date, appt.appointment_date, finalObservations, now]
         );
 
         // 2. Actualizar cita a CITA_REALIZADA
         await db.run(
-            `UPDATE recruitment_appointments SET status = 'CITA_REALIZADA', observations = COALESCE(?, observations), updated_at = ? WHERE id = ?`,
-            [data.observations || appt.observations, now, appt.id]
+            `UPDATE recruitment_appointments SET status = 'CITA_REALIZADA', observations = ?, updated_at = ? WHERE id = ?`,
+            [finalObservations, now, appt.id]
         );
 
         // 3. Actualizar submission a CITA_REALIZADA

@@ -9,6 +9,32 @@ const {
 
 const coreConfig = require("../../core/config");
 
+function buildSafeSlug(rawText, fallbackPrefix = "item") {
+    const base = String(rawText || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+    const clean = base || `${fallbackPrefix}_${Date.now().toString(36)}`;
+    return clean.slice(0, 27);
+}
+
+async function resolveUniqueSlug(db, table, whereCol, whereVal, rawText, fallbackPrefix) {
+    const base = buildSafeSlug(rawText, fallbackPrefix);
+    let candidate = base.slice(0, 32);
+    let counter = 2;
+    while (true) {
+        const sql = whereCol
+            ? `SELECT id FROM ${table} WHERE ${whereCol} = ? AND custom_id = ? LIMIT 1`
+            : `SELECT id FROM ${table} WHERE custom_id = ? LIMIT 1`;
+        const params = whereCol ? [whereVal, candidate] : [candidate];
+        const exists = await db.get(sql, params).catch(() => null);
+        if (!exists) return candidate;
+        candidate = `${base.slice(0, 26)}_${counter++}`;
+    }
+}
+
 module.exports = {
     // ============================================================
     // GESTIÓN DE PANELES
@@ -17,7 +43,7 @@ module.exports = {
     async createPanel(bot, data) {
         const db = bot.db;
         const now = Date.now();
-        const customId = data.custom_id || data.name.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 32);
+        const customId = data.custom_id || await resolveUniqueSlug(db, "ticket_panels", null, null, data.name, "panel");
 
         await db.run(
             `
@@ -101,7 +127,7 @@ module.exports = {
             "SELECT COUNT(*) AS count FROM tickets WHERE panel_id = ? AND status = 'OPEN'",
             [panelId]
         );
-        return row?.count || 0;
+        return Number(row?.count || 0);
     },
 
     // ============================================================
@@ -111,7 +137,7 @@ module.exports = {
     async addOption(bot, panelId, data) {
         const db = bot.db;
         const now = Date.now();
-        const customId = data.custom_id || data.name.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 32);
+        const customId = data.custom_id || await resolveUniqueSlug(db, "ticket_options", "panel_id", panelId, data.name, "opt");
 
         await db.run(
             `
@@ -218,7 +244,7 @@ module.exports = {
 
     async addFormField(bot, formId, data) {
         const db = bot.db;
-        const customId = data.custom_id || data.label.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 32);
+        const customId = data.custom_id || await resolveUniqueSlug(db, "ticket_form_fields", "form_id", formId, data.label, "fld");
 
         await db.run(
             `

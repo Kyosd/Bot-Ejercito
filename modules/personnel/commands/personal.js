@@ -93,7 +93,7 @@ module.exports = {
         )
         .addSubcommand(sub =>
             sub.setName("listar")
-                .setDescription("Lista paginada de integrantes con el rol @EjercitoNacional")
+                .setDescription("Lista paginada del personal militar activo y registrado")
                 .addIntegerOption(opt =>
                     opt.setName("pagina").setDescription("Número de página").setRequired(false).setMinValue(1)
                 )
@@ -116,12 +116,12 @@ module.exports = {
 
         if (sub === "gestionar") {
             const target = interaction.options.getUser("usuario");
+            await interaction.deferReply({ ephemeral: true });
             if (target) {
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, target.id);
-                return interaction.reply({ ...ui.buildMemberCard(snapshot), ephemeral: true });
+                return interaction.editReply(ui.buildMemberCard(snapshot));
             }
 
-            await interaction.deferReply({ ephemeral: true });
             const filters = state.setFilterState(interaction.user.id, { page: 1, division: "ALL", rank: "ALL", search: "" });
             const { role, members } = await service.listFactionMembers(bot, interaction.guild, filters);
             return interaction.editReply(ui.buildListView(members, role, filters));
@@ -138,19 +138,22 @@ module.exports = {
         }
 
         if (sub === "consultar") {
+            await interaction.deferReply({ ephemeral: true });
             const target = interaction.options.getUser("usuario");
             const snapshot = await service.getMemberSnapshot(bot, interaction.guild, target.id);
-            return interaction.reply({ ...ui.buildMemberCard(snapshot), ephemeral: true });
+            return interaction.editReply(ui.buildMemberCard(snapshot));
         }
 
         if (sub === "historial") {
+            await interaction.deferReply({ ephemeral: true });
             const target = interaction.options.getUser("usuario");
             const snapshot = await service.getMemberSnapshot(bot, interaction.guild, target.id);
             const history = await service.getFullHistory(bot, target.id);
-            return interaction.reply({ embeds: [ui.buildHistoryEmbed(snapshot, history)], ephemeral: true });
+            return interaction.editReply({ embeds: [ui.buildHistoryEmbed(snapshot, history)] });
         }
 
         if (sub === "baja") {
+            await interaction.deferReply({ ephemeral: true });
             const target = interaction.options.getUser("usuario");
             const tipo = interaction.options.getString("tipo");
             const motivo = interaction.options.getString("motivo");
@@ -163,13 +166,11 @@ module.exports = {
                 actorId: interaction.user.id
             });
 
-            return interaction.reply({
-                ...ui.buildDischargeConfirmView(snapshot, tipo, motivo, interaction.user, token),
-                ephemeral: true
-            });
+            return interaction.editReply(ui.buildDischargeConfirmView(snapshot, tipo, motivo, interaction.user, token));
         }
 
         if (sub === "veto") {
+            await interaction.deferReply({ ephemeral: true });
             const target = interaction.options.getUser("usuario");
             const tipo = interaction.options.getString("tipo");
             const motivo = interaction.options.getString("motivo");
@@ -198,13 +199,13 @@ module.exports = {
                 ? "Permanente"
                 : `hasta <t:${Math.floor(endDate / 1000)}:F>`;
 
-            return interaction.reply({
-                content: `🚫 Veto **${tipo}** aplicado a <@${target.id}> (${vigencia}).\n**Motivo:** ${motivo}`,
-                ephemeral: true
+            return interaction.editReply({
+                content: `🚫 Veto **${tipo}** aplicado a <@${target.id}> (${vigencia}).\n**Motivo:** ${motivo}`
             });
         }
 
         if (sub === "quitar-veto") {
+            await interaction.deferReply({ ephemeral: true });
             const target = interaction.options.getUser("usuario");
             const motivo = interaction.options.getString("motivo");
 
@@ -216,12 +217,11 @@ module.exports = {
             });
 
             if (!res.lifted) {
-                return interaction.reply({ content: `ℹ️ ${res.message}`, ephemeral: true });
+                return interaction.editReply({ content: `ℹ️ ${res.message}` });
             }
 
-            return interaction.reply({
-                content: `✅ Veto retirado para <@${target.id}>.\n**Motivo:** ${motivo}\n*Nota: Sus roles anteriores no se restauran automáticamente; deberá verificarse si desea reingresar.*`,
-                ephemeral: true
+            return interaction.editReply({
+                content: `✅ Veto retirado para <@${target.id}>.\n**Motivo:** ${motivo}\n*Nota: Sus roles anteriores no se restauran automáticamente; deberá verificarse si desea reingresar.*`
             });
         }
     }

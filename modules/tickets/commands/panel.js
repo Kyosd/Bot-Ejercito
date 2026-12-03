@@ -581,6 +581,7 @@ module.exports = {
                     return interaction.reply({ content: "<a:alert:1565453809038262432> No especificaste ningún campo para editar.", ephemeral: true });
                 }
 
+                await interaction.deferReply({ ephemeral: true });
                 const updated = await panelManager.updatePanel(bot, panel.id, updates);
 
                 // Si está publicado, actualizar automáticamente el mensaje en Discord
@@ -593,9 +594,8 @@ module.exports = {
                     } catch (_) {}
                 }
 
-                return interaction.reply({
-                    content: `<a:check:1563959567191244892> Panel **${updated.name}** actualizado correctamente.`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<a:check:1563959567191244892> Panel **${updated.name}** actualizado correctamente.`
                 });
             }
 
@@ -679,7 +679,7 @@ module.exports = {
 
                 const embed = new EmbedBuilder()
                     .setColor(coreConfig.colors?.militaryGold || "#d4af37")
-                    .setTitle("<a: Paneles de Atención Institucional Registrados")
+                    .setTitle("📋 Paneles de Atención Institucional Registrados")
                     .setDescription(
                         panels.map(p => {
                             const status = p.status === "ACTIVE" ? "<a:online:1565448013218848949> Activo" : "<a:offline:1567957044928192673> Inactivo";
@@ -873,7 +873,7 @@ module.exports = {
                 }
 
                 return interaction.reply({
-                    content: `<:trash:1568246186702274733> Opción **${option.name}** eliminada del panel **${panel.name}**. Los tickets que ya estaban abiertos conservarán su registro.`,
+                    content: `<:trash:1568362197455737003> Opción **${option.name}** eliminada del panel **${panel.name}**. Los tickets que ya estaban abiertos conservarán su registro.`,
                     ephemeral: true
                 });
             }

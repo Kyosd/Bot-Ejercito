@@ -35,31 +35,23 @@ function addCalendarMonths(timestampMs, months = 1) {
 }
 
 /**
- * Resuelve el rol general @EjercitoNacional en el servidor.
+ * Resuelve roles institucionales configurados en .env.
  */
 async function resolveInstitutionalRole(guild) {
     if (!guild) return null;
-
-    if (coreConfig.roles?.ejercitoNacional) {
-        const byEnv = guild.roles.cache.get(coreConfig.roles.ejercitoNacional)
-            || await guild.roles.fetch(coreConfig.roles.ejercitoNacional).catch(() => null);
-        if (byEnv) return byEnv;
-    }
 
     if (guild.roles.cache.size <= 1) {
         await guild.roles.fetch().catch(() => null);
     }
 
-    const byName = guild.roles.cache.find(r => {
-        const norm = normalizeText(r.name).replace(/\s+/g, "");
-        return norm === "ejercitonacional" || norm.includes("ejercitonacional");
-    });
-    if (byName) return byName;
+    const candidates = [
+        ...(coreConfig.roles?.verifiedRoleIds || []),
+        ...(coreConfig.roles?.institutionalRoleIds || [])
+    ].filter(Boolean);
 
-    const firstVerified = coreConfig.roles?.verifiedRoleIds?.[0];
-    if (firstVerified) {
-        return guild.roles.cache.get(firstVerified)
-            || await guild.roles.fetch(firstVerified).catch(() => null);
+    for (const rId of candidates) {
+        const role = guild.roles.cache.get(rId) || await guild.roles.fetch(rId).catch(() => null);
+        if (role) return role;
     }
 
     return null;
@@ -68,19 +60,28 @@ async function resolveInstitutionalRole(guild) {
 /**
  * Determina todos los roles institucionales que posee un miembro y deben retirarse en una baja.
  */
-async function collectInstitutionalRolesToRemove(guild, member) {
+async function collectInstitutionalRolesToRemove(guild, member, bot = null) {
     if (!guild || !member) return [];
+
+    const sanctionRoles = [];
+    try {
+        const sanctionsCfg = require("../sanctions/config");
+        const sRoles = await sanctionsCfg.getRoles(bot?.db);
+        sanctionRoles.push(sRoles.separator, sRoles.call, sRoles.adv1, sRoles.adv2, sRoles.adv3);
+    } catch (_) {}
 
     const configuredIds = new Set([
         ...(coreConfig.roles?.verifiedRoleIds || []),
         ...(coreConfig.roles?.institutionalRoleIds || []),
+        ...sanctionRoles,
+        process.env.ROLE_WARNING_SEPARATOR_ID,
+        process.env.ROLE_SEPARATOR_WARNINGS,
+        process.env.ROLE_WARNING_CALL_ID,
+        process.env.ROLE_CALL_OF_ATTENTION_ID,
         process.env.ROLE_WARNING_1_ID,
         process.env.ROLE_WARNING_2_ID,
         process.env.ROLE_WARNING_3_ID
     ].filter(Boolean));
-
-    const mainRole = await resolveInstitutionalRole(guild);
-    if (mainRole) configuredIds.add(mainRole.id);
 
     const rankKeywords = RANK_HIERARCHY.flatMap(r => r.keywords.map(k => normalizeText(k)));
     const divKeywords = KNOWN_DIVISIONS.flatMap(d => d.keywords.map(k => normalizeText(k)));
@@ -101,7 +102,7 @@ async function collectInstitutionalRolesToRemove(guild, member) {
         });
         const matchesDiv = divKeywords.some(kw => {
             const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kw}([\\s_\\-\\[\\](){}|/]|$)`, "i");
-            return regex.test(roleNorm) || roleNorm.includes(kw);
+            return regex.test(roleNorm) || (kw.length >= 4 && roleNorm.includes(kw));
         });
 
         if (matchesRank || matchesDiv) {
@@ -208,20 +209,33 @@ module.exports = {
     },
 
     /**
-     * Lista a todos los integrantes que poseen actualmente el rol @EjercitoNacional.
+     * Lista a los integrantes militares activos o con rango/rol institucional.
      */
     async listFactionMembers(bot, guild, filters = {}) {
         if (!guild) return { role: null, members: [] };
 
         const role = await resolveInstitutionalRole(guild);
-        if (!role) return { role: null, members: [] };
-
         await guild.members.fetch().catch(() => null);
-        const roleMembers = Array.from(guild.members.cache.values())
-            .filter(m => !m.user.bot && m.roles.cache.has(role.id));
 
         const profiles = await bot.db.all("SELECT * FROM soldier_profiles");
         const profileMap = new Map(profiles.map(p => [p.user_id, p]));
+
+        const configuredRoleIds = new Set([
+            ...(coreConfig.roles?.verifiedRoleIds || []),
+            ...(coreConfig.roles?.institutionalRoleIds || []),
+            ...(role ? [role.id] : [])
+        ].filter(Boolean));
+
+        const roleMembers = Array.from(guild.members.cache.values()).filter(m => {
+            if (m.user.bot) return false;
+            const p = profileMap.get(m.id);
+            if (p?.institutional_status === "BAJA" || p?.institutional_status === "INACTIVO") return false;
+            if (configuredRoleIds.size > 0 && m.roles.cache.some(r => configuredRoleIds.has(r.id))) return true;
+            const resolvedRank = resolveMemberRank(m);
+            if (resolvedRank?.role) return true;
+            if (p && p.institutional_status === "ACTIVE") return true;
+            return false;
+        });
 
         const warningsRows = await bot.db.all("SELECT soldier_id, warnings FROM soldier_warnings");
         const warnMap = new Map(warningsRows.map(w => [w.soldier_id, Number(w.warnings || 0)]));
@@ -262,8 +276,7 @@ module.exports = {
                 rankCode,
                 joinedAt: p?.joined_at || member.joinedTimestamp || null,
                 status,
-                warnings: warnMap.get(member.id) || 0,
-                verified: Boolean(p?.verified_at)
+                warnings: warnMap.get(member.id) || 0
             };
         });
 
@@ -304,10 +317,14 @@ module.exports = {
         const warnRow = await bot.db.get("SELECT warnings FROM soldier_warnings WHERE soldier_id = ?", [userId]);
         const activeVeto = await this.getActiveVeto(bot, userId);
         const mainRole = guild ? await resolveInstitutionalRole(guild) : null;
-        const hasFactionRole = Boolean(member && mainRole && member.roles.cache.has(mainRole.id));
-
         const resolvedRank = member ? resolveMemberRank(member) : null;
         const resolvedDiv = member ? resolveMemberDivision(member, profile?.division || "Infantería") : null;
+        const hasInstitutionalRole = Boolean(
+            member && (
+                (mainRole && member.roles.cache.has(mainRole.id)) ||
+                resolvedRank?.role
+            )
+        );
 
         const rank = resolvedRank?.rank || profile?.rank || "Recluta";
         const rankCode = resolvedRank?.code || profile?.rank_code || rankCodeFor(rank);
@@ -325,8 +342,7 @@ module.exports = {
             rankCode,
             division,
             joinedAt: profile?.joined_at || member?.joinedTimestamp || null,
-            institutionalStatus: profile?.institutional_status || (hasFactionRole ? "ACTIVE" : "INACTIVE"),
-            hasFactionRole,
+            institutionalStatus: profile?.institutional_status || (hasInstitutionalRole ? "ACTIVE" : "INACTIVE"),
             warnings: Number(warnRow?.warnings || 0),
             activeVeto,
             profile
@@ -350,7 +366,7 @@ module.exports = {
         const now = Date.now();
         const snapshot = await this.getMemberSnapshot(bot, guild, targetUserId);
         const rolesToRemove = (guild && snapshot.member)
-            ? await collectInstitutionalRolesToRemove(guild, snapshot.member)
+            ? await collectInstitutionalRolesToRemove(guild, snapshot.member, bot)
             : [];
         const removedRoleIds = rolesToRemove.map(r => r.id);
 
@@ -360,8 +376,8 @@ module.exports = {
                 [targetUserId]
             );
 
-            // Idempotencia para baja automática por 3/3 advertencias
-            if (dischargeType === "AUTOMATICA_3_ADV" && existingProfile?.institutional_status === "BAJA") {
+            // Idempotencia para baja automática por advertencias
+            if ((dischargeType === "AUTOMATICA_3_ADV" || dischargeType === "AUTOMATICA_4_ADV") && existingProfile?.institutional_status === "BAJA") {
                 return { alreadyDischarged: true, profile: existingProfile };
             }
 
@@ -406,10 +422,14 @@ module.exports = {
                 [targetUserId, `BAJA (${dischargeType}): ${reason}`, actorId, now]
             );
 
-            // Cerrar turno activo si estaba en servicio
+            // Cerrar turno activo si estaba en servicio (descontando tiempo en pausa)
             const active = await tx.get("SELECT * FROM hours_active WHERE user_id = ?", [targetUserId]);
             if (active) {
-                const minutes = Math.max(1, Math.floor((now - Number(active.start)) / 60000));
+                let totalPaused = Number(active.total_paused || 0);
+                if (active.paused_at) {
+                    totalPaused += Math.max(0, now - Number(active.paused_at));
+                }
+                const minutes = Math.max(1, Math.floor((now - Number(active.start) - totalPaused) / 60000));
                 await tx.run(
                     'INSERT INTO hours_sessions (user_id, start, "end", duration) VALUES (?, ?, ?, ?)',
                     [targetUserId, active.start, now, minutes]
@@ -483,7 +503,7 @@ module.exports = {
         } catch (_) {}
 
         // Notificar al integrante por DM
-        if (!skipNotify && snapshot.user) {
+        if (!skipNotify && typeof snapshot.user?.send === "function") {
             await snapshot.user.send(
                 `📋 **Notificación Institucional — Baja del Ejército Nacional**\n\n` +
                 `Se ha procesado tu baja institucional.\n` +
@@ -596,7 +616,7 @@ module.exports = {
             ? "Permanente"
             : `<t:${Math.floor(Number(endDate) / 1000)}:F> (<t:${Math.floor(Number(endDate) / 1000)}:R>)`;
 
-        if (user) {
+        if (typeof user?.send === "function") {
             await user.send(
                 `⛔ **Veto Institucional Aplicado — Ejército Nacional**\n\n` +
                 `• **Tipo:** ${vetoType}\n` +

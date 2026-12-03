@@ -25,17 +25,20 @@ async function buildPayload(bot) {
         desc = lines.join("\n\n");
     }
 
+    const header =
+        "Reporta aquí tus periodos de inactividad justificada (viajes, estudios, salud) para evitar sanciones disciplinarias por inasistencia.\n\n" +
+        "<a:warning:1565451290367107092> **Regla Operativa:**\n" +
+        "Mientras tengas un registro de ausencia activo, **el sistema no te permitirá iniciar servicio de guardia, registrar arrestos ni despachar abastecimientos.**\n\n" +
+        "────────────────────────────────────────\n" +
+        "**Soldados actualmente con permiso / inactivos:**\n\n";
+
+    const maxDescLen = Math.max(200, 4096 - header.length);
+    const safeDesc = desc.length > maxDescLen ? `${desc.slice(0, maxDescLen - 25)}\n*... lista truncada*` : desc;
+
     const embed = new EmbedBuilder()
         .setColor(config.colors.ui)
         .setTitle("<a:write:1563959662003622014> REGISTRO OFICIAL DE AUSENCIAS E INACTIVIDAD MILITAR")
-        .setDescription(
-            "Reporta aquí tus periodos de inactividad justificada (viajes, estudios, salud) para evitar sanciones disciplinarias por inasistencia.\n\n" +
-            "<a:warning:1565451290367107092> **Regla Operativa:**\n" +
-            "Mientras tengas un registro de ausencia activo, **el sistema no te permitirá iniciar servicio de guardia, registrar arrestos ni despachar abastecimientos.**\n\n" +
-            "────────────────────────────────────────\n" +
-            "**Soldados actualmente con permiso / inactivos:**\n\n" +
-            desc
-        )
+        .setDescription(header + safeDesc)
         .setFooter({ text: "Comando de Personal • Ejército Nacional" })
         .setTimestamp();
 

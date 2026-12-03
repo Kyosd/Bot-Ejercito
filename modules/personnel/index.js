@@ -15,9 +15,10 @@ module.exports = {
 
         // Expiración persistente al iniciar y cada 15 minutos
         service.expireVetoes(bot).catch(() => null);
-        setInterval(() => {
+        const vetoInterval = setInterval(() => {
             service.expireVetoes(bot).catch(() => null);
         }, 15 * 60 * 1000);
+        vetoInterval.unref?.();
 
         console.log("[personnel] Módulo de personal, bajas y vetos cargado.");
     }

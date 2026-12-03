@@ -68,15 +68,25 @@ module.exports = {
 
         // Manejo de roles en Discord si es posible
         if (member && guild) {
+            if (guild.roles.cache.size <= 1) {
+                await guild.roles.fetch().catch(() => null);
+            }
+            const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+            const findRankRole = (rolesList, rankName) => {
+                const target = norm(rankName);
+                const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${target}([\\s_\\-\\[\\](){}|/]|$)`, "i");
+                return rolesList.find(r => r.name && (norm(r.name) === target || regex.test(norm(r.name))));
+            };
+
             const oldRankObj = currentIndex !== -1 ? RANK_HIERARCHY[currentIndex] : null;
             const rolesList = Array.from(guild.roles.cache.values ? guild.roles.cache.values() : []);
             if (oldRankObj) {
-                const oldRole = rolesList.find(r => r.name && r.name.toLowerCase().includes(oldRankObj.name.toLowerCase()));
+                const oldRole = findRankRole(rolesList, oldRankObj.name);
                 if (oldRole && member.roles.cache.has(oldRole.id)) {
                     await member.roles.remove(oldRole.id, `Degradación disciplinaria impuesta por ${actorTag}`).catch(() => null);
                 }
             }
-            const newRole = rolesList.find(r => r.name && r.name.toLowerCase().includes(newRank.name.toLowerCase()));
+            const newRole = findRankRole(rolesList, newRank.name);
             if (newRole && !member.roles.cache.has(newRole.id)) {
                 await member.roles.add(newRole.id, `Degradación disciplinaria impuesta por ${actorTag}`).catch(() => null);
             }
@@ -163,11 +173,15 @@ module.exports = {
             issuedByTag
         } = options;
 
-        const levelDef = config.LEVELS[levelId] || config.LEVELS.FALTA_LEVE;
+        const levelDef = config.LEVELS[levelId];
+        if (!levelDef) {
+            throw new Error(`Nivel disciplinario inválido: "${levelId}".`);
+        }
         const now = Date.now();
 
-        // Validar porcentaje de multa contra el tope del nivel
-        const safeFine = Math.min(levelDef.maxFine, Math.max(0, Number(finePercentage) || 0));
+        // Validar porcentaje de multa y degradación contra los topes del nivel
+        const safeFine = Math.min(levelDef.maxFine || 0, Math.max(0, Number(finePercentage) || 0));
+        const safeDemotion = Math.min(levelDef.maxDemotion || 0, Math.max(0, Number(demotionRanks) || 0));
 
         // Calcular estado de observación si aplica
         let observationUntil = null;
@@ -181,145 +195,108 @@ module.exports = {
         let vetoEndDate = null;
         let demotionResult = null;
 
-        if (levelDef.isWarning) {
-            const txRes = await bot.db.transaction(async (tx) => {
-                const warnRow = await tx.get(
-                    "SELECT warnings FROM soldier_warnings WHERE soldier_id = ?",
-                    [soldierId]
-                );
-                const profileRow = await tx.get(
-                    "SELECT institutional_status FROM soldier_profiles WHERE user_id = ?",
-                    [soldierId]
-                );
+        const txRes = await bot.db.transaction(async (tx) => {
+            const warnRow = await tx.get(
+                "SELECT warnings FROM soldier_warnings WHERE soldier_id = ?",
+                [soldierId]
+            );
+            const profileRow = await tx.get(
+                "SELECT institutional_status FROM soldier_profiles WHERE user_id = ?",
+                [soldierId]
+            );
 
-                const currentWarnings = warnRow ? Number(warnRow.warnings || 0) : 0;
+            const currentWarnings = warnRow ? Number(warnRow.warnings || 0) : 0;
 
-                if (currentWarnings >= 4 && profileRow?.institutional_status === "BAJA") {
-                    return { alreadyAtLimit: true, newWarning: currentWarnings };
-                }
-
-                // Escala de 4 niveles (Llamado cuenta como 1/4, 1/3 -> 2/4, 2/3 -> 3/4, 3/3 -> 4/4)
-                let nextWarn = levelDef.immediateDischarge ? 4 : Math.min(4, currentWarnings + 1);
-
-                await tx.run(
-                    `
-                    INSERT INTO sanctions 
-                    (soldier_id, soldier_tag, reason, evidence, warning_number, issued_by, issued_by_tag, timestamp, status, sanction_type, observations, fine_percentage, observation_until, demotion_ranks, cupula_case)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)
-                    `,
-                    [
-                        soldierId, soldierTag, reason, evidence, nextWarn,
-                        issuedBy, issuedByTag, now, levelDef.id, observations,
-                        safeFine, observationUntil, demotionRanks || 0, levelDef.cupula ? 1 : 0
-                    ]
-                );
-
-                await tx.run(
-                    `
-                    INSERT INTO soldier_warnings (soldier_id, soldier_tag, warnings, last_update)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(soldier_id) DO UPDATE SET 
-                        warnings = excluded.warnings,
-                        soldier_tag = excluded.soldier_tag,
-                        last_update = excluded.last_update
-                    `,
-                    [soldierId, soldierTag, nextWarn, now]
-                );
-
-                return { alreadyAtLimit: false, newWarning: nextWarn };
-            });
-
-            if (txRes.alreadyAtLimit) {
-                return {
-                    alreadyAtLimit: true,
-                    newWarning: txRes.newWarning,
-                    levelDef,
-                    finePercentage: safeFine
-                };
+            if (currentWarnings >= 4 && profileRow?.institutional_status === "BAJA") {
+                return { alreadyAtLimit: true, newWarning: currentWarnings };
             }
 
-            newWarning = txRes.newWarning;
-            isCourtMartial = newWarning >= 4 || Boolean(levelDef.immediateDischarge);
+            // Escala de 4 pasos (1/4 Llamado -> 2/4 ADV 1 -> 3/4 ADV 2 -> 4/4 ADV 3 / Expulsión)
+            let nextWarn = levelDef.immediateDischarge ? 4 : Math.min(4, currentWarnings + 1);
 
-            // Determinar rol disciplinario según el nivel aplicado (o 3/3 si alcanzó el límite 4/4)
-            let targetRoleKey = levelDef.roleKey || "call";
-            if (isCourtMartial) targetRoleKey = "adv3";
+            await tx.run(
+                `
+                INSERT INTO sanctions 
+                (soldier_id, soldier_tag, reason, evidence, warning_number, issued_by, issued_by_tag, timestamp, status, sanction_type, observations, fine_percentage, observation_until, demotion_ranks, cupula_case)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)
+                `,
+                [
+                    soldierId, soldierTag, reason, evidence, nextWarn,
+                    issuedBy, issuedByTag, now, levelDef.id, observations,
+                    safeFine, observationUntil, safeDemotion, levelDef.cupula ? 1 : 0
+                ]
+            );
 
-            if (guild) {
-                await this.syncDisciplinaryRoles(guild, soldierId, targetRoleKey, bot);
-            }
+            await tx.run(
+                `
+                INSERT INTO soldier_warnings (soldier_id, soldier_tag, warnings, last_update)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(soldier_id) DO UPDATE SET 
+                    warnings = excluded.warnings,
+                    soldier_tag = excluded.soldier_tag,
+                    last_update = excluded.last_update
+                `,
+                [soldierId, soldierTag, nextWarn, now]
+            );
 
-            // Aplicar degradación militar si fue sugerida
-            if (demotionRanks > 0) {
-                demotionResult = await this.demoteSoldier(bot, guild, soldierId, demotionRanks, issuedByTag);
-            }
+            return { alreadyAtLimit: false, newWarning: nextWarn };
+        });
 
-            // Aplicar baja automática / expulsión y veto si llega a 4/4 o falta extrema
-            if (isCourtMartial) {
-                const personnelService = bot.modules?.personnel?.service;
-                if (personnelService) {
-                    const dischargeRes = await personnelService.executeDischarge(bot, {
+        if (txRes.alreadyAtLimit) {
+            return {
+                alreadyAtLimit: true,
+                newWarning: txRes.newWarning,
+                levelDef,
+                finePercentage: safeFine
+            };
+        }
+
+        newWarning = txRes.newWarning;
+        isCourtMartial = newWarning >= 4 || Boolean(levelDef.immediateDischarge);
+
+        let targetRoleKey = levelDef.roleKey || "call";
+        if (isCourtMartial) targetRoleKey = "adv3";
+
+        if (guild) {
+            await this.syncDisciplinaryRoles(guild, soldierId, targetRoleKey, bot);
+        }
+
+        // Aplicar degradación militar dentro del tope permitido del nivel
+        if (safeDemotion > 0) {
+            demotionResult = await this.demoteSoldier(bot, guild, soldierId, safeDemotion, issuedByTag);
+        }
+
+        // Aplicar baja automática / expulsión y veto temporal (1 mes) si llega a 4/4 o falta extrema
+        if (isCourtMartial) {
+            const personnelService = bot.modules?.personnel?.service;
+            if (personnelService) {
+                const dischargeRes = await personnelService.executeDischarge(bot, {
+                    guild,
+                    targetUserId: soldierId,
+                    actorId: issuedBy,
+                    actorTag: issuedByTag,
+                    reason: `Baja institucional por ${levelDef.name} (${newWarning}/4). Última infracción: ${reason}`,
+                    dischargeType: levelDef.immediateDischarge ? "EXPULSION_INMEDIATA" : "AUTOMATICA_4_ADV",
+                    skipNotify: true
+                });
+
+                if (!dischargeRes.alreadyDischarged) {
+                    autoDischarged = true;
+                    vetoEndDate = personnelService.addCalendarMonths(now, 1);
+
+                    await personnelService.applyVeto(bot, {
                         guild,
                         targetUserId: soldierId,
                         actorId: issuedBy,
                         actorTag: issuedByTag,
-                        reason: `Baja institucional por ${levelDef.name} (${newWarning}/4). Última infracción: ${reason}`,
-                        dischargeType: levelDef.immediateDischarge ? "EXPULSION_INMEDIATA" : "AUTOMATICA_3_ADV",
-                        skipNotify: true
+                        vetoType: "TEMPORAL",
+                        reason: levelDef.immediateDischarge
+                            ? `Veto temporal inicial por ${levelDef.name}. Remitido a Cúpula militar.`
+                            : `Veto automático de 1 mes por acumulación de ${newWarning}/4 advertencias.`,
+                        startDate: now,
+                        endDate: vetoEndDate
                     });
-
-                    if (!dischargeRes.alreadyDischarged) {
-                        autoDischarged = true;
-                        vetoEndDate = personnelService.addCalendarMonths(now, 1);
-
-                        await personnelService.applyVeto(bot, {
-                            guild,
-                            targetUserId: soldierId,
-                            actorId: issuedBy,
-                            actorTag: issuedByTag,
-                            vetoType: levelDef.immediateDischarge ? "DEFINIR_CUPULA" : "TEMPORAL",
-                            reason: `Veto por ${levelDef.name}. Remitido a Cúpula militar.`,
-                            startDate: now,
-                            endDate: vetoEndDate
-                        });
-                    }
                 }
-            }
-
-        } else {
-            // LLAMADOS DE ATENCIÓN (Preventivos, no suman ADV 1/3)
-            await bot.db.transaction(async (tx) => {
-                await tx.run(
-                    `
-                    INSERT INTO sanctions 
-                    (soldier_id, soldier_tag, reason, evidence, warning_number, issued_by, issued_by_tag, timestamp, status, sanction_type, observations, fine_percentage, observation_until, demotion_ranks, cupula_case)
-                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, 0, 0)
-                    `,
-                    [
-                        soldierId, soldierTag, reason, evidence,
-                        issuedBy, issuedByTag, now, levelDef.id, observations,
-                        safeFine, observationUntil
-                    ]
-                );
-
-                await tx.run(
-                    `
-                    INSERT INTO sanction_logs (action, general_id, target_soldier_id, detail, timestamp)
-                    VALUES (?, ?, ?, ?, ?)
-                    `,
-                    [
-                        levelDef.id.toLowerCase(),
-                        issuedBy,
-                        soldierId,
-                        `${levelDef.name}: ${reason}${observations ? ` | Obs: ${observations}` : ""}${safeFine > 0 ? ` | Multa: ${safeFine}%` : ""}`,
-                        now
-                    ]
-                );
-            });
-
-            // Asignar rol separador + rol "call" (Llamado de atención)
-            if (guild) {
-                await this.syncDisciplinaryRoles(guild, soldierId, "call", bot);
             }
         }
 

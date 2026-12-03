@@ -19,7 +19,14 @@ function resolveFeatureKey(interaction) {
         if (customId.startsWith("PERM_")) return "permisos";
         if (customId.startsWith("PERS_")) return "personal";
         if (customId.startsWith("san_") || customId.startsWith("confirm_") || customId.startsWith("do_")) return "sancionar";
-        if (customId.startsWith("HOURS_GENERAL_")) return "horas_admin";
+        if (
+            customId.startsWith("HOURS_GENERAL_") ||
+            customId === "HOURS_CONFIRM_RESET_ALL" ||
+            customId === "HOURS_CANCEL_RESET_ALL" ||
+            customId.startsWith("MOD_HOURS_")
+        ) {
+            return "horas_admin";
+        }
         if (customId.startsWith("HOURS_")) return "horas";
         if (customId.startsWith("ABSENCE_")) return "ausencias_reportar";
 
@@ -31,18 +38,20 @@ function resolveFeatureKey(interaction) {
         if (customId === "TACTICAL_DEPLOY") return "tactical_deploy";
         if (customId.startsWith("CONV_")) return "tactical_rsvp";
 
-        if (customId.startsWith("TICK_OPEN_") || customId === "TICKET_SELECT_CATEGORY" || customId.startsWith("TICK_CLOSE_")) {
+        if (customId === "TICKET_SELECT_CATEGORY" || customId.startsWith("TICK_CLOSE_")) {
             return "ticket_user";
         }
         if (customId.startsWith("TICK_")) return "tickets";
-        if (customId.startsWith("SEND_")) return "sendcenter";
+        if (customId.startsWith("SEND_") || customId.startsWith("scmodal_") || customId.startsWith("scnormal_")) {
+            return "sendcenter";
+        }
 
-        if (customId.startsWith("RECRUIT_APPT_RESCHEDULE:")) return "recruit_applicant";
         if (customId.startsWith("RECRUIT_APPT_")) return "cita";
-        if (customId.startsWith("RECRUIT_OPEN_MODAL:") || customId.startsWith("RECRUIT_MODAL_SUBMIT:")) return "recruit_applicant";
         if (customId.startsWith("RECRUIT_")) return "reclutamiento";
 
-        if (customId === "PROMO_SOLICITAR_ASCENSO" || customId === "PROMO_MODAL_SUBMIT") return "ascensos_solicitar";
+        if (customId === "PROMO_SOLICITAR_ASCENSO" || customId === "PROMO_MODAL_SOLICITUD" || customId === "PROMO_MODAL_SUBMIT") {
+            return "ascensos_solicitar";
+        }
         if (customId.startsWith("PROMO_")) return "ascensos";
     }
 
@@ -64,7 +73,7 @@ function resolveFeatureKey(interaction) {
         if (cmdName === "ticket" && sub === "close") return "ticket_user";
 
         // Consolidación directa de comandos de tickets
-        if (["ticket", "panel", "ticketpanel", "crearticketseccion"].includes(cmdName)) {
+        if (["ticket", "panel", "ticketpanel"].includes(cmdName)) {
             return "tickets";
         }
 

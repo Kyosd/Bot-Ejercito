@@ -34,6 +34,7 @@ module.exports = {
         const auth = await permissionMiddleware.guardInteraction(interaction, "sancionar");
         if (!auth.ok) return;
 
+        try {
         if (id === "san_cancel") {
             return interaction.update({
                 content: "Operación disciplinaria cancelada.",
@@ -82,6 +83,7 @@ module.exports = {
         }
 
         if (id.startsWith("do_delete_last_")) {
+            await interaction.deferUpdate();
             const soldierId = id.split("_")[3];
 
             const remaining = await service.removeOneWarning(
@@ -104,7 +106,7 @@ module.exports = {
                 await bot.db.run("DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'", [soldierId]);
             }
 
-            return interaction.update({
+            return interaction.editReply({
                 content: `✅ Última advertencia anulada (historial conservado). Advertencias activas de <@${soldierId}>: **${remaining}/4**`,
                 components: []
             });
@@ -132,6 +134,7 @@ module.exports = {
         }
 
         if (id.startsWith("do_reset_")) {
+            await interaction.deferUpdate();
             const soldierId = id.split("_")[2];
 
             await service.removeAllWarnings(
@@ -152,7 +155,7 @@ module.exports = {
                 "Se anularon las advertencias activas conservando el historial disciplinario"
             );
 
-            return interaction.update({
+            return interaction.editReply({
                 content: `♻️ Las advertencias activas de <@${soldierId}> han sido anuladas (historial disciplinario preservado).`,
                 components: []
             });
@@ -210,6 +213,15 @@ module.exports = {
                     embeds: [embed],
                     ephemeral: true
                 });
+            }
+        }
+        } catch (err) {
+            console.error("[sanctions interaction] Error:", err);
+            const msg = "<:forbidden:1568246186702274733> Ocurrió un error procesando la interacción disciplinaria.";
+            if (interaction.deferred && !interaction.replied) {
+                await interaction.editReply({ content: msg, components: [] }).catch(() => null);
+            } else if (!interaction.replied) {
+                await interaction.reply({ content: msg, ephemeral: true }).catch(() => null);
             }
         }
     }

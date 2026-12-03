@@ -44,6 +44,17 @@ module.exports = {
             }
         }
 
+        // Ejecutar hooks onReady() de los módulos que lo definan (post-login)
+        for (const [modName, mod] of Object.entries(bot.modules || {})) {
+            if (typeof mod?.onReady === "function") {
+                try {
+                    await mod.onReady(bot);
+                } catch (err) {
+                    console.error(`[ERROR] onReady módulo ${modName}:`, err);
+                }
+            }
+        }
+
         // Registrar Slash Commands
         const commandsArray = Array.from(bot.client.commands.values());
         if (!commandsArray.length) {

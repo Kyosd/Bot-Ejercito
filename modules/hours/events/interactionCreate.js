@@ -1,5 +1,7 @@
 "use strict";
 
+const { permissionMiddleware } = require("../../../core/permissions");
+
 module.exports = {
   name: "interactionCreate",
 
@@ -10,7 +12,15 @@ module.exports = {
     try {
       // BOTONES
       if (interaction.isButton()) {
-        if (interaction.customId?.startsWith("HOURS_")) {
+        const id = interaction.customId || "";
+        if (id.startsWith("HOURS_")) {
+          const permKey = (
+            id.startsWith("HOURS_GENERAL_") ||
+            id === "HOURS_CONFIRM_RESET_ALL" ||
+            id === "HOURS_CANCEL_RESET_ALL"
+          ) ? "horas_admin" : "horas";
+          const auth = await permissionMiddleware.guardInteraction(interaction, permKey);
+          if (!auth.ok) return;
           return hours.ui.route(bot, interaction);
         }
         return;

@@ -96,7 +96,7 @@ function resolveMemberDivision(member, fallback = "Infantería") {
             const matches = div.keywords.some(kw => {
                 const kwNorm = normalizeText(kw);
                 const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kwNorm}([\\s_\\-\\[\\](){}|/]|$)`, "i");
-                return regex.test(roleNameNorm) || roleNameNorm.includes(kwNorm);
+                return regex.test(roleNameNorm) || (kwNorm.length >= 4 && roleNameNorm.includes(kwNorm));
             });
 
             if (matches) {

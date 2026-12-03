@@ -55,7 +55,6 @@ const config = {
 
     // Roles institucionales centrales
     roles: {
-        ejercitoNacional: (process.env.ROLE_EJERCITO_NACIONAL_ID || "").trim() || null,
         verifiedRoleIds: splitIds(process.env.VERIFIED_ROLE_IDS),
         unverifiedRoleIds: splitIds(process.env.UNVERIFIED_ROLE_IDS),
         institutionalRoleIds: splitIds(process.env.INSTITUTIONAL_ROLE_IDS)

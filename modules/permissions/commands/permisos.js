@@ -230,6 +230,7 @@ module.exports = {
                 });
             }
 
+            await interaction.deferReply({ ephemeral: true });
             const targetMember = await interaction.guild.members.fetch({ user: targetUser.id, force: true }).catch(() => targetUser);
             const explain = await permissionManager.explainPermission(targetMember, cfg.feature_key, { guild: interaction.guild });
             const discordDiag = await diagnoseDiscordVisibility({
@@ -240,27 +241,25 @@ module.exports = {
                 commandName: cfg.feature_key
             }).catch(() => null);
 
-            return interaction.reply({
-                embeds: [ui.buildTestResult(targetUser, explain, interaction.guild, discordDiag)],
-                ephemeral: true
+            return interaction.editReply({
+                embeds: [ui.buildTestResult(targetUser, explain, interaction.guild, discordDiag)]
             });
         }
 
         if (sub === "modulo") {
+            await interaction.deferReply({ ephemeral: true });
             const modName = interaction.options.getString("modulo");
             const accion = interaction.options.getString("accion");
             const role = interaction.options.getRole("rol");
 
             try {
                 const updated = await permissionManager.setModuleRole(modName, role.id, accion, interaction.user);
-                return interaction.reply({
-                    content: `<a:check:1563959567191244892> Rol <@&${role.id}> ${accion === "add" ? "agregado a" : "retirado de"} **${updated.length}** comando(s) del módulo \`${modName}\`.`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<a:check:1563959567191244892> Rol <@&${role.id}> ${accion === "add" ? "agregado a" : "retirado de"} **${updated.length}** comando(s) del módulo \`${modName}\`.`
                 });
             } catch (err) {
-                return interaction.reply({
-                    content: `<:forbidden:1568246186702274733> ${err.message}`,
-                    ephemeral: true
+                return interaction.editReply({
+                    content: `<:forbidden:1568246186702274733> ${err.message}`
                 });
             }
         }

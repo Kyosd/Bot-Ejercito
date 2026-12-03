@@ -143,7 +143,8 @@ module.exports = {
                 const appointments = await db.all(
                     `SELECT * FROM recruitment_appointments
                      WHERE applicant_id = ?
-                     ORDER BY id DESC`,
+                     ORDER BY id DESC
+                     LIMIT 25`,
                     [targetUser.id]
                 );
 

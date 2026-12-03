@@ -200,10 +200,11 @@ module.exports = {
             { name: "<a:book:1563965558884671638> Observaciones", value: motivo, inline: false }
         );
 
-        // Si logramos adjuntar el archivo lo mostramos en el embed con attachment://
-        if (filesToSend.length > 0) {
+        // Mostrar imagen solo si el archivo es una imagen válida
+        const isImageEvidence = Boolean(evidencia.contentType?.startsWith("image/"));
+        if (isImageEvidence && filesToSend.length > 0) {
             embed.setImage(`attachment://${fileName}`);
-        } else if (evidencia.url) {
+        } else if (isImageEvidence && evidencia.url) {
             embed.setImage(evidencia.url);
         }
 
@@ -218,14 +219,18 @@ module.exports = {
             ? (interaction.guild.channels.cache.get(targetChannelId) || await interaction.guild.channels.fetch(targetChannelId).catch(() => null))
             : interaction.channel;
 
+        let sentNotice = false;
         if (targetChannel?.isTextBased()) {
-            await targetChannel.send({ embeds: [embed], files: filesToSend });
+            const sent = await targetChannel.send({ embeds: [embed], files: filesToSend }).catch(() => null);
+            sentNotice = Boolean(sent);
         }
 
         // 6. Notificación privada al usuario que ejecutó el comando
-        const confirmMsg = (targetChannel && targetChannel.id !== interaction.channelId)
-            ? `<a:check:1563959567191244892> **Arresto registrado con éxito.** Publicado en <#${targetChannel.id}>.`
-            : "<a:check:1563959567191244892> **Arresto registrado y publicado con éxito.**";
+        const confirmMsg = sentNotice
+            ? ((targetChannel && targetChannel.id !== interaction.channelId)
+                ? `<a:check:1563959567191244892> **Arresto registrado con éxito.** Publicado en <#${targetChannel.id}>.`
+                : "<a:check:1563959567191244892> **Arresto registrado y publicado con éxito.**")
+            : "<a:warning:1565451290367107092> **Arresto guardado en base de datos**, pero el bot no pudo enviar el boletín al canal configurado (revisa permisos del canal).";
 
         return interaction.editReply({ content: confirmMsg });
     }

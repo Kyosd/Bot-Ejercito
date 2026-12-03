@@ -60,8 +60,8 @@ module.exports = {
         const sub = interaction.options.getSubcommand();
 
         if (sub === "close") {
-            const reason = interaction.options.getString("razon") || "Cerrado mediante comando /ticket close";
-            return service.requestClose(bot, interaction);
+            const reason = interaction.options.getString("razon") || null;
+            return service.requestClose(bot, interaction, reason);
         }
 
         if (sub === "claim") {
@@ -86,6 +86,11 @@ module.exports = {
         if (sub === "transcript") {
             await interaction.deferReply({ ephemeral: true });
             const ticket = await bot.db.get("SELECT * FROM tickets WHERE channel_id = ?", [interaction.channelId]);
+            if (!ticket) {
+                return interaction.editReply({
+                    content: "<:forbidden:1568246186702274733> Este canal no figura como un ticket en la base de datos."
+                });
+            }
             const attachment = await service.generateTranscript(interaction.channel, ticket);
             return interaction.editReply({
                 content: "<:write:1563959662003622014> **Aquí tienes la transcripción del ticket:**",

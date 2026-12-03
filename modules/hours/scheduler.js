@@ -77,6 +77,12 @@ module.exports = {
       if (!match) return;
 
       try {
+        const minuteKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${now.getMinutes()}`;
+        const last = await mod.weekly._getLastAutoRunMinute(bot);
+        if (last === minuteKey) return;
+
+        // Marcar minuto antes de enviar para prevenir doble backup si el timer se dispara dos veces
+        await mod.weekly._setLastAutoRunMinute(bot, minuteKey);
         console.log("[hours scheduler] Ejecutando reporte semanal automático y backup...");
         await sendAutoBackup(bot);
         await mod.weeklyReport(bot, true);
@@ -84,5 +90,6 @@ module.exports = {
         console.error("[hours scheduler] Error en reporte semanal:", err);
       }
     }, 60 * 1000);
+    hours._weeklyInterval.unref?.();
   }
 };

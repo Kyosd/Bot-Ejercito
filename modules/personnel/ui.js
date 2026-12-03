@@ -38,7 +38,7 @@ module.exports = {
             .setColor(coreConfig.colors.militaryGold)
             .setTitle("🎖️ PANEL DE ADMINISTRACIÓN DE PERSONAL — EJÉRCITO NACIONAL")
             .setDescription(
-                `**Rol institucional:** ${role ? `<@&${role.id}>` : "`@EjercitoNacional (no encontrado)`"}\n` +
+                `**Ámbito:** ${role ? `<@&${role.id}>` : "`Personal militar con rango, perfil o rol institucional`"}\n` +
                 `**Total filtrados:** \`${members.length}\` integrante(s) • **Página:** \`${safePage}/${totalPages}\`\n` +
                 (activeFilters.length ? `**Filtros:** ${activeFilters.join(" | ")}\n` : "") +
                 `\n${pageItems.length ? pageItems.map((m, idx) => {
@@ -159,7 +159,6 @@ module.exports = {
                 `**Rango:** **${snapshot.rank}** ${snapshot.rankCode}\n` +
                 `**División:** **${snapshot.division}**\n` +
                 `**Fecha de ingreso:** ${formatDateShort(snapshot.joinedAt)}\n` +
-                `**Rol @EjercitoNacional:** ${snapshot.hasFactionRole ? "✅ Presente" : "❌ Ausente"}\n` +
                 `**Estado institucional:** \`${snapshot.institutionalStatus}\`\n` +
                 `**Advertencias activas:** \`${snapshot.warnings}/4\`\n` +
                 `**Veto institucional:** ${vetoText}`
@@ -231,12 +230,11 @@ module.exports = {
                 {
                     name: "Consecuencias de la operación",
                     value:
-                        "1. Se retirará el rol `@EjercitoNacional`.\n" +
-                        "2. Se retirarán los demás roles institucionales de rango, división y verificación.\n" +
-                        "3. El estado institucional pasará a `BAJA`.\n" +
-                        "4. Se bloqueará el registro de actividades institucionales.\n" +
-                        "5. Se conservarán intactos su expediente e historial.\n" +
-                        "6. Se registrará en la auditoría y se notificará al integrante por DM.",
+                        "1. Se retirarán los roles institucionales de rango, división, servicio, sanciones y verificación.\n" +
+                        "2. El estado institucional pasará a `BAJA`.\n" +
+                        "3. Se bloqueará el registro de actividades institucionales.\n" +
+                        "4. Se conservarán intactos su expediente e historial.\n" +
+                        "5. Se registrará en la auditoría y se notificará al integrante por DM.",
                     inline: false
                 }
             )
@@ -277,7 +275,9 @@ module.exports = {
 
         const sanctionLines = sanctions.length
             ? sanctions.slice(0, 8).map(s => {
-                const kind = s.sanction_type === "LLAMADO_ATENCION" ? "Llamado de atención" : `Advertencia ${s.warning_number}/4`;
+                const kind = (s.sanction_type === "LLAMADO" || s.sanction_type === "LLAMADO_ATENCION")
+                    ? "Llamado de atención (1/4)"
+                    : `Advertencia ${s.warning_number}/4`;
                 const statusTag = s.status === "REVOKED" ? " [ANULADA]" : "";
                 return `• **${kind}${statusTag}** — ${s.reason} (<t:${Math.floor(Number(s.timestamp) / 1000)}:d>)`;
             }).join("\n")

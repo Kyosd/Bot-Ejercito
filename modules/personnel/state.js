@@ -19,8 +19,12 @@ function setFilterState(key, patch) {
 }
 
 function createDischargeToken(data) {
-    const token = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    pendingDischarges.set(token, { ...data, expiresAt: Date.now() + 10 * 60 * 1000 });
+    const now = Date.now();
+    for (const [k, v] of pendingDischarges.entries()) {
+        if (now > v.expiresAt) pendingDischarges.delete(k);
+    }
+    const token = `${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    pendingDischarges.set(token, { ...data, expiresAt: now + 10 * 60 * 1000 });
     return token;
 }
 

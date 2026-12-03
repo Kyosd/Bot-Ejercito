@@ -136,20 +136,23 @@ module.exports = {
         const guild = interaction.guild;
         const user = interaction.user;
         const db = bot.db;
+        const replySafe = async (payload) => {
+            if (interaction.deferred && !interaction.replied) return interaction.editReply(payload);
+            if (interaction.replied) return interaction.followUp({ ...payload, ephemeral: true });
+            return interaction.reply({ ...payload, ephemeral: true });
+        };
 
         const option = await panelManager.getOptionById(bot, optionId);
         if (!option || option.status !== "ACTIVE") {
-            return interaction.reply({
-                content: "<:forbidden:1568246186702274733> Esta opción de atención ya no se encuentra activa o no existe.",
-                ephemeral: true
+            return replySafe({
+                content: "<:forbidden:1568246186702274733> Esta opción de atención ya no se encuentra activa o no existe."
             });
         }
 
         const panel = await panelManager.getPanelById(bot, option.panel_id);
         if (!panel || panel.status !== "ACTIVE") {
-            return interaction.reply({
-                content: "<:forbidden:1568246186702274733> El panel de atención al que pertenece esta opción está desactivado temporalmente.",
-                ephemeral: true
+            return replySafe({
+                content: "<:forbidden:1568246186702274733> El panel de atención al que pertenece esta opción está desactivado temporalmente."
             });
         }
 
@@ -172,15 +175,14 @@ module.exports = {
         }
 
         if (realOpenCount >= limit) {
-            return interaction.reply({
-                content: `<:forbidden:1568246186702274733> Ya tienes **${realOpenCount} ticket(s) abierto(s)** en la sección de **${option.name}** (Límite permitido: ${limit}). Por favor resuelve tus solicitudes activas antes de abrir otra.`,
-                ephemeral: true
+            return replySafe({
+                content: `<:forbidden:1568246186702274733> Ya tienes **${realOpenCount} ticket(s) abierto(s)** en la sección de **${option.name}** (Límite permitido: ${limit}). Por favor resuelve tus solicitudes activas antes de abrir otra.`
             });
         }
 
         // 2. Determinar categoría de Discord (Prioridad: Opción -> Panel -> General)
         const targetCatId = option.discord_category_id || panel.default_category_id || config.categoryId;
-        const categoryName = `<:tickets:1567998576641056900> TICKETS - ${option.name.toUpperCase()}`;
+        const categoryName = `🎫 TICKETS - ${option.name.toUpperCase()}`.slice(0, 100);
 
         // Obtener roles autorizados específicos de la opción
         let optionRoles = [];
@@ -268,7 +270,7 @@ module.exports = {
         const cleanPrefix = (option.prefix || "ticket-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 10);
         const cleanUsername = user.username.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 10);
         const ticketCounterRow = await db.get("SELECT COUNT(*) AS total FROM tickets");
-        const nextNum = String((ticketCounterRow?.total || 0) + 1).padStart(3, "0");
+        const nextNum = String(Number(ticketCounterRow?.total || 0) + 1).padStart(3, "0");
         const channelName = `${cleanPrefix}${cleanUsername}-${nextNum}`.slice(0, 32);
 
         // 5. Crear el canal privado en Discord
@@ -374,7 +376,7 @@ module.exports = {
 
         await channel.send({ content: mentions, embeds: embedsToSend, components: [actionRow] });
 
-        const confirmText = `¿<a:check:1563959567191244892> **Ticket creado exitosamente:** Dirígete a <#${channel.id}> para ser atendido en la sección de **${option.name}**.`;
+        const confirmText = `<a:check:1563959567191244892> **Ticket creado exitosamente:** Dirígete a <#${channel.id}> para ser atendido en la sección de **${option.name}**.`;
 
         if (interaction.replied || interaction.deferred) {
             return interaction.followUp({ content: confirmText, ephemeral: true });
@@ -432,7 +434,40 @@ module.exports = {
     // ============================================================
     // CERRAR TICKET
     // ============================================================
-    async requestClose(bot, interaction) {
+    async _canAccessTicket(interaction, ticket) {
+        if (!ticket) return false;
+        if (ticket.user_id === interaction.user.id) return true;
+        if (coreConfig.isGeneral(interaction.member ?? interaction.user)) return true;
+        if (config.supportRoles.some(r => interaction.member?.roles?.cache?.has(r))) return true;
+        const { permissionManager } = require("../../core/permissions");
+        const auth = await permissionManager.canExecute(interaction.member ?? interaction.user, "tickets", { guild: interaction.guild });
+        return Boolean(auth.ok);
+    },
+
+    async requestClose(bot, interaction, reason = null) {
+        const ticket = await bot.db.get("SELECT * FROM tickets WHERE channel_id = ?", [interaction.channelId]);
+        if (!ticket || ticket.status === "CLOSED") {
+            return interaction.reply({
+                content: "<:forbidden:1568246186702274733> Este canal no corresponde a un ticket activo en la base de datos.",
+                ephemeral: true
+            });
+        }
+
+        if (!(await this._canAccessTicket(interaction, ticket))) {
+            return interaction.reply({
+                content: "<:forbidden:1568246186702274733> Solo el creador del ticket o el personal autorizado pueden cerrar este ticket.",
+                ephemeral: true
+            });
+        }
+
+        if (reason) {
+            bot._pendingTicketCloseReasons = bot._pendingTicketCloseReasons || new Map();
+            bot._pendingTicketCloseReasons.set(interaction.channelId, {
+                reason: String(reason).slice(0, 300),
+                expiresAt: Date.now() + 5 * 60 * 1000
+            });
+        }
+
         const confirmRow = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
                 .setCustomId("TICK_CONFIRM_CLOSE")
@@ -456,6 +491,25 @@ module.exports = {
         const db = bot.db;
 
         const ticket = await db.get("SELECT * FROM tickets WHERE channel_id = ?", [channel.id]);
+        if (!ticket || ticket.status === "CLOSED") {
+            return interaction.reply({
+                content: "<:forbidden:1568246186702274733> Este canal no es un ticket activo o ya está siendo cerrado.",
+                ephemeral: true
+            });
+        }
+
+        if (!(await this._canAccessTicket(interaction, ticket))) {
+            return interaction.reply({
+                content: "<:forbidden:1568246186702274733> Solo el creador del ticket o el personal autorizado pueden confirmar el cierre.",
+                ephemeral: true
+            });
+        }
+
+        const pending = bot._pendingTicketCloseReasons?.get(channel.id);
+        if (pending && Date.now() <= pending.expiresAt && pending.reason) {
+            reason = pending.reason;
+        }
+        bot._pendingTicketCloseReasons?.delete(channel.id);
 
         await interaction.update({
             content: `<:close:1569733950132199546> **Cerrando ticket militar...** Generando transcripción de auditoría...`,
@@ -467,12 +521,10 @@ module.exports = {
 
         // 2. Registrar cierre en DB
         const now = Date.now();
-        if (ticket) {
-            await db.run(
-                "UPDATE tickets SET status = 'CLOSED', closed_at = ?, closed_by = ? WHERE channel_id = ?",
-                [now, interaction.user.id, channel.id]
-            );
-        }
+        await db.run(
+            "UPDATE tickets SET status = 'CLOSED', closed_at = ?, closed_by = ? WHERE channel_id = ?",
+            [now, interaction.user.id, channel.id]
+        );
 
         // 3. Enviar copia al canal de auditoría / logs
         const logChannelId = config.transcriptsChannel;

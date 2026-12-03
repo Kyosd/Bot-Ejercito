@@ -73,7 +73,7 @@ module.exports = {
             .setDescription(
                 "Si ya perteneces a la unidad, verifica tu identidad para recibir **placa**, **apodo militar** y **roles de acceso**.\n\n" +
                 "**Formato de identificación**\n" +
-                "`[2004] Maximo Gutierrez ☆BG☆`\n" +
+                "`[2004] Maximo Gutierrez ☆S☆`\n" +
                 "• Placa aleatoria de 4 dígitos\n" +
                 "• El nombre que indiques en el formulario\n" +
                 "• Distintivo de rango según tus roles de Discord (`☆C☆`, `☆R☆`, …)\n\n" +
@@ -315,6 +315,7 @@ module.exports = {
         const rejectionsChannelId = config.rejectionsChannel || config.requestsChannel;
         const targetRejectionsChannel = await fetchTextChannel(bot, rejectionsChannelId);
 
+        let notifiedChannel = false;
         if (targetRejectionsChannel?.isTextBased()) {
             const auditEmbed = new EmbedBuilder()
                 .setColor(config.colors.danger)
@@ -332,10 +333,11 @@ module.exports = {
             coreConfig.applyInstitutionThumbnail(auditEmbed);
 
             if (config.rejectionsChannel || rejectionsChannelId !== request.channel_id) {
-                await targetRejectionsChannel.send({
+                const sentAudit = await targetRejectionsChannel.send({
                     content: `<a:alert:1565453809038262432> Atención <@${request.user_id}>: Tu solicitud de verificación ha sido rechazada.`,
                     embeds: [auditEmbed]
                 }).catch(() => null);
+                notifiedChannel = Boolean(sentAudit);
             }
         }
 
@@ -348,21 +350,19 @@ module.exports = {
         ).catch(() => null);
 
         return interaction.editReply({
-            content: `<a:check:1563959567191244892> Solicitud de <@${request.user_id}> rechazada y notificada en su canal correspondiente.`
+            content: notifiedChannel
+                ? `<a:check:1563959567191244892> Solicitud de <@${request.user_id}> rechazada y notificada en <#${rejectionsChannelId}>.`
+                : `<a:check:1563959567191244892> Solicitud de <@${request.user_id}> rechazada (notificada por MD si el usuario lo permite).`
         });
     },
 
     // ============================================================
     // APROBAR SOLICITUD
     // ============================================================
-    async handleDecision(bot, interaction, approved) {
+    async handleDecision(bot, interaction) {
         const { permissionMiddleware } = require("../../core/permissions");
         const auth = await permissionMiddleware.guardInteraction(interaction, "verificacion");
         if (!auth.ok) return;
-
-        if (!approved) {
-            return this.openDenyModal(bot, interaction);
-        }
 
         // Diferir inmediatamente para evitar timeout de 3 segundos mientras se asignan roles/apodo/hilo
         await interaction.deferUpdate();
@@ -522,6 +522,17 @@ module.exports = {
         const reqRow = await db.get("SELECT COUNT(*) AS cnt FROM verification_requests").catch(() => ({ cnt: 0 }));
         const profRow = await db.get("SELECT COUNT(*) AS cnt FROM soldier_profiles WHERE verified_at IS NOT NULL").catch(() => ({ cnt: 0 }));
         const threadRow = await db.get("SELECT COUNT(*) AS cnt FROM supply_threads").catch(() => ({ cnt: 0 }));
+
+        const threadRows = await db.all("SELECT thread_id FROM supply_threads").catch(() => []);
+        if (guild && threadRows.length > 0) {
+            for (const row of threadRows) {
+                const ch = guild.channels.cache.get(row.thread_id)
+                    || await guild.channels.fetch(row.thread_id).catch(() => null);
+                if (ch && typeof ch.setArchived === "function") {
+                    await ch.setArchived(true, "Reinicio masivo de verificaciones").catch(() => null);
+                }
+            }
+        }
 
         const verifiedUsers = removeVerifiedRoles
             ? await db.all("SELECT user_id FROM soldier_profiles WHERE verified_at IS NOT NULL").catch(() => [])

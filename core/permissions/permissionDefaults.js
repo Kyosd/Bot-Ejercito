@@ -157,8 +157,8 @@ const DEFAULT_PERMISSIONS = [
     {
         feature_key: "tickets",
         module_name: "tickets",
-        name: "Tickets (/ticket, /panel, /ticketpanel, /crearticketseccion)",
-        description: "Crear/administrar paneles y secciones, reclamar, añadir, remover, renombrar y transcribir tickets.",
+        name: "Tickets (/ticket, /panel, /ticketpanel)",
+        description: "Crear/administrar paneles y opciones, reclamar, añadir, remover, renombrar y transcribir tickets.",
         category: CATEGORIES.ROLE_SCOPED,
         allowed_roles: [],
         allowed_users: [],
@@ -169,7 +169,6 @@ const DEFAULT_PERMISSIONS = [
             "ticket_manage",
             "panel",
             "ticketpanel",
-            "crearticketseccion",
             "tickets_manage"
         ]
     },

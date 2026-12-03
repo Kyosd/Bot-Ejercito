@@ -19,6 +19,10 @@ module.exports = {
     bot.modules = bot.modules || {};
     bot.modules.hours = this;
 
+    console.log("[hours] Módulo de servicio cargado correctamente.");
+  },
+
+  async onReady(bot) {
     try {
       scheduler.start(bot);
       console.log("[hours] Scheduler iniciado correctamente.");
@@ -26,9 +30,8 @@ module.exports = {
       console.error("[hours] Error iniciando scheduler:", err);
     }
 
-    // ✅ LIVE PANEL
     try {
-      livePanel.init(bot);
+      await livePanel.init(bot);
     } catch (err) {
       console.error("[hours] Error iniciando livePanel:", err);
     }
@@ -36,14 +39,6 @@ module.exports = {
 
   async deployUI(bot) {
     return this.ui.deploy(bot);
-  },
-
-  async handleButton(bot, interaction) {
-    return this.ui.route(bot, interaction);
-  },
-
-  async handleModal(bot, interaction) {
-    return this.admin.handleModal(bot, interaction);
   },
 
   async weeklyReport(bot, auto = false) {

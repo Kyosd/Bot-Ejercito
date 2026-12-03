@@ -57,6 +57,7 @@ module.exports = {
 
             // 4. Guardar comandos asignados a un rol desde Matriz Por Rol
             if (id.startsWith("PERM_ROLE_MATRIX_SET_") && interaction.isStringSelectMenu()) {
+                await interaction.deferUpdate();
                 const roleId = id.replace("PERM_ROLE_MATRIX_SET_", "");
                 const selectedKeys = interaction.values || [];
 
@@ -66,11 +67,12 @@ module.exports = {
                     || await interaction.guild?.roles?.fetch(roleId).catch(() => null)
                     || { id: roleId, name: `Rol ${roleId}` };
 
-                return interaction.update(ui.buildRoleMatrix(permissionManager, role));
+                return interaction.editReply(ui.buildRoleMatrix(permissionManager, role));
             }
 
             // 5. Quitar todos los comandos a un rol desde Matriz Por Rol
             if (id.startsWith("PERM_ROLE_CLEAR_") && interaction.isButton()) {
+                await interaction.deferUpdate();
                 const roleId = id.replace("PERM_ROLE_CLEAR_", "");
                 await permissionManager.setRoleCommands(roleId, [], interaction.user);
 
@@ -78,7 +80,7 @@ module.exports = {
                     || await interaction.guild?.roles?.fetch(roleId).catch(() => null)
                     || { id: roleId, name: `Rol ${roleId}` };
 
-                return interaction.update(ui.buildRoleMatrix(permissionManager, role));
+                return interaction.editReply(ui.buildRoleMatrix(permissionManager, role));
             }
 
             // 6. Seleccionar un comando -> abrir detalle de comando

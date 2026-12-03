@@ -100,13 +100,15 @@ module.exports = {
 
             // Seleccionar integrante del menú
             if (interaction.isStringSelectMenu() && id === "PERS_SELECT_MEMBER") {
+                await interaction.deferUpdate();
                 const targetUserId = interaction.values[0];
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
-                return interaction.update(ui.buildMemberCard(snapshot));
+                return interaction.editReply(ui.buildMemberCard(snapshot));
             }
 
             // Consultar expediente rápido
             if (interaction.isButton() && id.startsWith("PERS_DOSSIER_")) {
+                await interaction.deferReply({ ephemeral: true });
                 const targetUserId = id.replace("PERS_DOSSIER_", "");
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
                 const totalHoursRow = await bot.db.get("SELECT COALESCE(SUM(duration), 0) AS total FROM hours_sessions WHERE user_id = ?", [targetUserId]);
@@ -126,21 +128,22 @@ module.exports = {
                         `**Horas históricas:** \`${Math.floor(totalMin / 60)}h ${totalMin % 60}m\`\n` +
                         `**Arrestos históricos:** \`${Number(arrestsRow?.n || 0)}\`\n` +
                         `**Abastecimientos históricos:** \`${Number(suppliesRow?.n || 0)}\`\n` +
-                        `**Advertencias activas:** \`${snapshot.warnings}/3\``
+                        `**Advertencias activas:** \`${snapshot.warnings}/4\``
                     )
                     .setFooter({ text: "Comando de Personal • Expediente Consultado" })
                     .setTimestamp();
                 coreConfig.applyInstitutionThumbnail(embed);
 
-                return interaction.reply({ embeds: [embed], ephemeral: true });
+                return interaction.editReply({ embeds: [embed] });
             }
 
             // Consultar historial completo
             if (interaction.isButton() && id.startsWith("PERS_HISTORY_")) {
+                await interaction.deferReply({ ephemeral: true });
                 const targetUserId = id.replace("PERS_HISTORY_", "");
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
                 const history = await service.getFullHistory(bot, targetUserId);
-                return interaction.reply({ embeds: [ui.buildHistoryEmbed(snapshot, history)], ephemeral: true });
+                return interaction.editReply({ embeds: [ui.buildHistoryEmbed(snapshot, history)] });
             }
 
             // Abrir modal para baja
@@ -262,6 +265,7 @@ module.exports = {
             }
 
             if (interaction.isModalSubmit() && id.startsWith("PERS_VETO_TEMP_SUBMIT_")) {
+                await interaction.deferUpdate();
                 const targetUserId = id.replace("PERS_VETO_TEMP_SUBMIT_", "");
                 const daysRaw = interaction.fields.getTextInputValue("days").trim();
                 const reason = interaction.fields.getTextInputValue("reason").trim();
@@ -283,7 +287,7 @@ module.exports = {
                 });
 
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
-                return interaction.update(ui.buildMemberCard(snapshot));
+                return interaction.editReply(ui.buildMemberCard(snapshot));
             }
 
             // Modal Veto Permanente
@@ -307,6 +311,7 @@ module.exports = {
             }
 
             if (interaction.isModalSubmit() && id.startsWith("PERS_VETO_PERM_SUBMIT_")) {
+                await interaction.deferUpdate();
                 const targetUserId = id.replace("PERS_VETO_PERM_SUBMIT_", "");
                 const reason = interaction.fields.getTextInputValue("reason").trim();
 
@@ -322,7 +327,7 @@ module.exports = {
                 });
 
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
-                return interaction.update(ui.buildMemberCard(snapshot));
+                return interaction.editReply(ui.buildMemberCard(snapshot));
             }
 
             // Modal Quitar Veto
@@ -346,6 +351,7 @@ module.exports = {
             }
 
             if (interaction.isModalSubmit() && id.startsWith("PERS_UNVETO_SUBMIT_")) {
+                await interaction.deferUpdate();
                 const targetUserId = id.replace("PERS_UNVETO_SUBMIT_", "");
                 const reason = interaction.fields.getTextInputValue("reason").trim();
 
@@ -357,15 +363,15 @@ module.exports = {
                 });
 
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
-                return interaction.update(ui.buildMemberCard(snapshot));
+                return interaction.editReply(ui.buildMemberCard(snapshot));
             }
         } catch (err) {
             console.error("[personnel] Error en interacción:", err);
-            if (!interaction.replied && !interaction.deferred) {
-                await interaction.reply({
-                    content: "❌ Ocurrió un error procesando la operación de personal.",
-                    ephemeral: true
-                }).catch(() => null);
+            const msg = "❌ Ocurrió un error procesando la operación de personal.";
+            if (interaction.deferred && !interaction.replied) {
+                await interaction.editReply({ content: msg, embeds: [], components: [] }).catch(() => null);
+            } else if (!interaction.replied) {
+                await interaction.reply({ content: msg, ephemeral: true }).catch(() => null);
             }
         }
     }

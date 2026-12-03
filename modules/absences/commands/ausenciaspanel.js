@@ -2,7 +2,6 @@
 "use strict";
 
 const { SlashCommandBuilder, ChannelType } = require("discord.js");
-const { permissionManager } = require("../../../core/permissions");
 const ui = require("../ui");
 
 module.exports = {

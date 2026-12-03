@@ -3,7 +3,6 @@
 
 const { SlashCommandBuilder, AttachmentBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
-const { permissionManager } = require("../../../core/permissions");
 
 module.exports = {
     data: new SlashCommandBuilder()
