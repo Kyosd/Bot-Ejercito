@@ -132,6 +132,16 @@ module.exports = {
                     .setStyle(TextInputStyle.Short)
                     .setRequired(true)
                     .setMaxLength(24)
+            ),
+            new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                    .setCustomId("recruiting_officer")
+                    .setLabel("Oficial que te contrató")
+                    .setPlaceholder("Ejemplo: [1000] Maximo Gutierrez o nombre del oficial")
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(true)
+                    .setMinLength(2)
+                    .setMaxLength(100)
             )
         );
 
@@ -142,6 +152,7 @@ module.exports = {
         await interaction.deferReply({ ephemeral: true });
 
         const displayName = interaction.fields.getTextInputValue("display_name").replace(/\s+/g, " ").trim();
+        const recruitingOfficer = interaction.fields.getTextInputValue("recruiting_officer").replace(/\s+/g, " ").trim();
         const db = bot.db;
         const userId = interaction.user.id;
 
@@ -193,6 +204,7 @@ module.exports = {
             .setDescription(
                 `**Usuario:** <@${userId}> (\`${userId}\`)\n` +
                 `**Nombre solicitado:** \`${displayName}\`\n` +
+                `**Oficial que lo contrató:** \`${recruitingOfficer}\`\n` +
                 `**Rango detectado (roles):** \`${resolved.rank}\` ${previewCode}\n` +
                 `**Vista previa:** \`[????] ${displayName} ${previewCode}\`` +
                 (isDischarged ? "\n\n⚠️ *Usuario con baja previa; solicita reincorporación.*" : "")
@@ -209,13 +221,18 @@ module.exports = {
 
         const sent = await channel.send({ embeds: [embed], components: [row] });
 
-        await db.run(
-            `
-            INSERT INTO verification_requests (user_id, display_name, channel_id, message_id, status, created_at)
-            VALUES (?, ?, ?, ?, 'PENDING', ?)
-            `,
-            [userId, displayName, sent.channel.id, sent.id, Date.now()]
-        );
+        try {
+            await db.run(
+                `
+                INSERT INTO verification_requests (user_id, display_name, recruiting_officer, channel_id, message_id, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'PENDING', ?)
+                `,
+                [userId, displayName, recruitingOfficer, sent.channel.id, sent.id, Date.now()]
+            );
+        } catch (err) {
+            await sent.delete().catch(() => null);
+            throw err;
+        }
 
         return interaction.editReply({
             content: "Tu solicitud <a:send:1563959848914128937> fue enviada al Alto Mando. Te notificarán al verificarla."
@@ -324,6 +341,7 @@ module.exports = {
                 .addFields(
                     { name: "<:member:1565472624921018491> Usuario denegado", value: `<@${request.user_id}> (\`${request.user_id}\`)`, inline: true },
                     { name: "<a:write:1563959662003622014> Nombre solicitado", value: `\`${request.display_name}\``, inline: true },
+                    { name: "🎖️ Oficial que lo contrató", value: `\`${request.recruiting_officer || "No especificado"}\``, inline: true },
                     { name: "<:rank:1565472624921018491> Oficial calificador", value: `<@${interaction.user.id}>`, inline: true },
                     { name: "<a:alert:1565453809038262432> Motivo oficial de rechazo", value: reason, inline: false }
                 )
@@ -424,9 +442,9 @@ module.exports = {
                 `
                 INSERT INTO soldier_profiles (
                     user_id, rank, division, joined_at, medals, display_name, plate, rank_code,
-                    verified_at, verified_by, institutional_status, discharged_at, discharged_by, discharge_reason, discharge_type
+                    verified_at, verified_by, recruiting_officer, institutional_status, discharged_at, discharged_by, discharge_reason, discharge_type
                 )
-                VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 'ACTIVE', NULL, NULL, NULL, NULL)
+                VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'ACTIVE', NULL, NULL, NULL, NULL)
                 ON CONFLICT(user_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     plate = COALESCE(soldier_profiles.plate, excluded.plate),
@@ -435,13 +453,14 @@ module.exports = {
                     rank_code = excluded.rank_code,
                     verified_at = excluded.verified_at,
                     verified_by = excluded.verified_by,
+                    recruiting_officer = COALESCE(excluded.recruiting_officer, soldier_profiles.recruiting_officer),
                     institutional_status = 'ACTIVE',
                     discharged_at = NULL,
                     discharged_by = NULL,
                     discharge_reason = NULL,
                     discharge_type = NULL
                 `,
-                [request.user_id, rank, division, now, request.display_name, plate, code, now, interaction.user.id]
+                [request.user_id, rank, division, now, request.display_name, plate, code, now, interaction.user.id, request.recruiting_officer || null]
             );
 
             // Limpiar bloqueos previos de baja/veto si ya fueron superados (sin restaurar roles antiguos)
@@ -500,6 +519,7 @@ module.exports = {
             content:
                 `<a:check:1563959567191244892> **Verificación aprobada exitosamente.**\n` +
                 `• **Soldado:** <@${request.user_id}> (\`${nick}\`)\n` +
+                (request.recruiting_officer ? `• **Contratado por:** \`${request.recruiting_officer}\`\n` : "") +
                 (supplyThreadInfo?.thread
                     ? `• **Hilo / discusión creada:** <#${supplyThreadInfo.thread.id}>`
                     : `• ⚠️ **Hilo no creado:** ${supplyThreadInfo?.error || "Canal de hilos no configurado (usa `/verificacion canal-hilos`)."}`),
@@ -546,7 +566,8 @@ module.exports = {
                  SET verified_at = NULL,
                      verified_by = NULL,
                      plate = NULL,
-                     display_name = NULL`
+                     display_name = NULL,
+                     recruiting_officer = NULL`
             );
         });
 

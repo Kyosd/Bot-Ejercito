@@ -113,8 +113,12 @@ async function collectInstitutionalRolesToRemove(guild, member, bot = null) {
     return toRemove;
 }
 
+function getAuditLogChannelId() {
+    return coreConfig.channels.dischargesLogs || coreConfig.channels.sanctionsLogs || coreConfig.channels.logs || null;
+}
+
 async function sendAuditEmbed(bot, embed) {
-    const channelId = coreConfig.channels.dischargesLogs || coreConfig.channels.sanctionsLogs || coreConfig.channels.logs;
+    const channelId = getAuditLogChannelId();
     if (!channelId) return;
     const channel = await bot.client.channels.fetch(channelId).catch(() => null);
     if (channel?.isTextBased()) {
@@ -122,10 +126,75 @@ async function sendAuditEmbed(bot, embed) {
     }
 }
 
+async function resolveVetoesChannel(bot, guild = null) {
+    const targetGuild = guild || bot?.client?.guilds?.cache?.first?.() || null;
+
+    // 1. Canal configurado dinámicamente desde Discord (/personal canal-vetos)
+    if (bot?.db) {
+        try {
+            const row = await bot.db.get("SELECT value FROM hours_meta WHERE key = 'personnel_vetoes_channelId'");
+            if (row?.value) {
+                const ch = targetGuild?.channels?.cache?.get?.(row.value)
+                    || await bot.client?.channels?.fetch?.(row.value).catch(() => null);
+                if (ch?.isTextBased?.()) return { channel: ch, source: "DB" };
+            }
+        } catch (_) {}
+    }
+
+    // 2. Variable de entorno (.env)
+    const envChannelId = process.env.CHANNEL_VETOES || process.env.CHANNEL_VETOS || coreConfig.channels.vetoes;
+    if (envChannelId) {
+        const ch = targetGuild?.channels?.cache?.get?.(envChannelId)
+            || await bot.client?.channels?.fetch?.(envChannelId).catch(() => null);
+        if (ch?.isTextBased?.()) return { channel: ch, source: "ENV" };
+    }
+
+    // 3. Búsqueda automática en el servidor por nombre habitual
+    if (targetGuild?.channels) {
+        const fetched = targetGuild.channels.fetch
+            ? await targetGuild.channels.fetch().catch(() => targetGuild.channels.cache)
+            : targetGuild.channels.cache;
+        const list = fetched?.values ? Array.from(fetched.values()) : [];
+        const textChannels = list.filter(c => c && c.isTextBased?.() && c.name);
+        const exactNames = new Set(["vetos", "vetados", "registro-vetos", "boletin-vetos", "vetos-institucionales", "lista-negra"]);
+        const found = textChannels.find(c => exactNames.has(normalizeText(c.name)))
+            || textChannels.find(c => normalizeText(c.name).includes("veto"));
+        if (found) return { channel: found, source: "AUTO" };
+    }
+
+    return { channel: null, source: null };
+}
+
+async function publishPublicVetoEmbed(bot, guild, embed) {
+    const resolved = await resolveVetoesChannel(bot, guild);
+    if (!resolved.channel) return null;
+
+    const auditId = getAuditLogChannelId();
+    if (auditId && resolved.channel.id === auditId) {
+        return resolved.channel.id;
+    }
+
+    const sent = await resolved.channel.send({ embeds: [embed] }).catch(() => null);
+    return sent ? resolved.channel.id : null;
+}
+
 module.exports = {
     addCalendarMonths,
     resolveInstitutionalRole,
     collectInstitutionalRolesToRemove,
+
+    async setVetoesChannel(bot, channelId) {
+        if (!bot?.db || !channelId) return false;
+        await bot.db.run(
+            "INSERT INTO hours_meta (key, value) VALUES ('personnel_vetoes_channelId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [channelId]
+        );
+        return true;
+    },
+
+    async getVetoesChannelInfo(bot, guild = null) {
+        return resolveVetoesChannel(bot, guild);
+    },
 
     /**
      * Expira de forma persistente los vetos temporales cuya fecha de finalización ya venció.
@@ -627,15 +696,25 @@ module.exports = {
             ).catch(() => null);
         }
 
+        const safeReason = String(reason || "Sin motivo especificado").slice(0, 1500);
+        const profile = await bot.db.get(
+            "SELECT display_name, plate FROM soldier_profiles WHERE user_id = ?",
+            [targetUserId]
+        ).catch(() => null);
+        const icIdentity = profile?.display_name
+            ? `${profile.plate ? `[${profile.plate}] ` : ""}${profile.display_name}`
+            : userTag;
+
         const auditEmbed = new EmbedBuilder()
             .setColor(coreConfig.colors.danger)
             .setTitle(`🚫 VETO INSTITUCIONAL (${vetoType})`)
             .setDescription(
                 `**Integrante:** <@${targetUserId}> (\`${targetUserId}\`)\n` +
+                `**Identidad:** \`${icIdentity}\`\n` +
                 `**Tipo:** \`${vetoType}\`\n` +
                 `**Inicio:** <t:${Math.floor(Number(startDate) / 1000)}:F>\n` +
                 `**Finalización:** ${endText}\n` +
-                `**Motivo:** ${reason}\n` +
+                `**Motivo:** ${safeReason}\n` +
                 `**Responsable:** <@${actorId}>`
             )
             .setFooter({ text: "Comando de Personal • Registro de Vetos" })
@@ -644,6 +723,26 @@ module.exports = {
 
         await sendAuditEmbed(bot, auditEmbed);
 
+        const publicVetoEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.danger)
+            .setTitle(`⛔ BOLETÍN GENERAL DE VETO — ${vetoType}`)
+            .setDescription(
+                `Se informa al personal que el usuario <@${targetUserId}> (\`${icIdentity}\`) ha sido **VETADO** de la institución.\n\n` +
+                `• **Estado:** \`VETO ${vetoType}\`\n` +
+                `• **Inicio:** <t:${Math.floor(Number(startDate) / 1000)}:F>\n` +
+                `• **Vigencia / Fin:** ${endText}\n` +
+                `• **Motivo:** ${safeReason}\n` +
+                `• **Emitido por:** <@${actorId}>`
+            )
+            .setFooter({ text: "Comando de Personal • Visualización General de Vetos" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(publicVetoEmbed);
+
+        const publishedChannelId = await publishPublicVetoEmbed(bot, guild, publicVetoEmbed);
+        if (vetoRecord) {
+            vetoRecord.publishedChannelId = publishedChannelId;
+        }
+
         return vetoRecord;
     },
 
@@ -651,7 +750,7 @@ module.exports = {
      * Retira un veto activo de forma auditada. No restaura roles automáticamente.
      */
     async liftVeto(bot, options) {
-        const { targetUserId, actorId, actorTag, reason } = options;
+        const { guild = null, targetUserId, actorId, actorTag, reason } = options;
         const now = Date.now();
 
         const active = await this.getActiveVeto(bot, targetUserId);
@@ -689,13 +788,14 @@ module.exports = {
             );
         });
 
+        const safeReason = String(reason || "Sin motivo especificado").slice(0, 1500);
         const auditEmbed = new EmbedBuilder()
             .setColor(coreConfig.colors.success)
             .setTitle("✅ VETO INSTITUCIONAL RETIRADO")
             .setDescription(
                 `**Usuario:** <@${targetUserId}> (\`${targetUserId}\`)\n` +
                 `**Veto anterior:** \`${active.veto_type}\`\n` +
-                `**Motivo del retiro:** ${reason}\n` +
+                `**Motivo del retiro:** ${safeReason}\n` +
                 `**Responsable:** <@${actorId}>`
             )
             .setFooter({ text: "Comando de Personal • Auditoría de Vetos" })
@@ -704,7 +804,22 @@ module.exports = {
 
         await sendAuditEmbed(bot, auditEmbed);
 
-        return { lifted: true, previousVeto: active };
+        const publicLiftEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.success)
+            .setTitle("✅ ACTUALIZACIÓN DE VETO — LEVANTAMIENTO")
+            .setDescription(
+                `Se informa que el veto institucional de <@${targetUserId}> ha sido **RETIRADO**.\n\n` +
+                `• **Veto anterior:** \`${active.veto_type}\`\n` +
+                `• **Motivo del levantamiento:** ${safeReason}\n` +
+                `• **Autorizado por:** <@${actorId}>`
+            )
+            .setFooter({ text: "Comando de Personal • Visualización General de Vetos" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(publicLiftEmbed);
+
+        const publishedChannelId = await publishPublicVetoEmbed(bot, guild, publicLiftEmbed);
+
+        return { lifted: true, previousVeto: active, publishedChannelId };
     },
 
     /**

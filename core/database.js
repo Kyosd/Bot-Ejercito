@@ -314,7 +314,8 @@ class Database {
             "ALTER TABLE soldier_profiles ADD COLUMN discharged_at " + intBig + " DEFAULT NULL",
             "ALTER TABLE soldier_profiles ADD COLUMN discharged_by TEXT DEFAULT NULL",
             "ALTER TABLE soldier_profiles ADD COLUMN discharge_reason TEXT DEFAULT NULL",
-            "ALTER TABLE soldier_profiles ADD COLUMN discharge_type TEXT DEFAULT NULL"
+            "ALTER TABLE soldier_profiles ADD COLUMN discharge_type TEXT DEFAULT NULL",
+            "ALTER TABLE soldier_profiles ADD COLUMN recruiting_officer TEXT DEFAULT NULL"
         ];
         for (const sql of profileAlters) {
             try { await this.exec(sql); } catch (_) {}
@@ -325,6 +326,7 @@ class Database {
                 id ${pkAuto},
                 user_id TEXT NOT NULL,
                 display_name TEXT NOT NULL,
+                recruiting_officer TEXT DEFAULT NULL,
                 channel_id TEXT NOT NULL,
                 message_id TEXT NOT NULL,
                 status TEXT DEFAULT 'PENDING',
@@ -336,6 +338,7 @@ class Database {
         `);
 
         try { await this.exec("ALTER TABLE verification_requests ADD COLUMN rejection_reason TEXT DEFAULT NULL"); } catch (_) {}
+        try { await this.exec("ALTER TABLE verification_requests ADD COLUMN recruiting_officer TEXT DEFAULT NULL"); } catch (_) {}
 
         await this.exec(`
             CREATE TABLE IF NOT EXISTS arrests (

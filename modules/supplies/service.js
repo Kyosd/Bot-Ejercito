@@ -95,7 +95,7 @@ module.exports = {
         }
 
         const profile = await bot.db.get(
-            "SELECT display_name, plate FROM soldier_profiles WHERE user_id = ?",
+            "SELECT display_name, plate, recruiting_officer FROM soldier_profiles WHERE user_id = ?",
             [userId]
         );
         const member = guild.members.cache.get(userId)
@@ -118,6 +118,7 @@ module.exports = {
             .setTitle("🔒 HILO PERSONAL Y PRIVADO")
             .setDescription(
                 `Este espacio pertenece exclusivamente a <@${userId}>.\n\n` +
+                (profile?.recruiting_officer ? `• **Contratado por:** \`${profile.recruiting_officer}\`\n` : "") +
                 `• **Privacidad:** Espacio de seguimiento personal junto al Alto Mando.\n` +
                 `• **Uso:** Todos tus registros de \`/abastecer\` se publicarán automáticamente aquí para control y auditoría.`
             )

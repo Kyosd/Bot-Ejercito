@@ -356,6 +356,7 @@ module.exports = {
                 const reason = interaction.fields.getTextInputValue("reason").trim();
 
                 await service.liftVeto(bot, {
+                    guild: interaction.guild,
                     targetUserId,
                     actorId: interaction.user.id,
                     actorTag: interaction.user.tag || interaction.user.username,

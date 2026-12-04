@@ -151,6 +151,9 @@ module.exports = {
         const verified = profile.verified_at
             ? `<a:verified:1563959567191244892> Verificado <t:${Math.floor(Number(profile.verified_at) / 1000)}:d>`
             : "<a:unverified:1565457686806397093> Sin verificar";
+        const recruitedLine = profile.recruiting_officer
+            ? `\n🎖️ **Contratado por:** \`${String(profile.recruiting_officer).slice(0, 100)}\``
+            : "";
 
         let arrestLine = `• **Semana:** \`${Number(arrestsWeek?.n || 0)}\` efectuados\n• **Total:** \`${Number(arrestsTotal?.n || 0)}\` efectuados`;
         if (lastArrest) {
@@ -161,7 +164,7 @@ module.exports = {
         const embed = new EmbedBuilder()
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
             .setTitle(`<:profile:1565472624921018491> EXPEDIENTE MILITAR — ${targetUser.username}`)
-            .setDescription(`Identidad operativa: ${identity}\n${verified}`)
+            .setDescription(`Identidad operativa: ${identity}\n${verified}${recruitedLine}`)
             .addFields([
                 { name: "<:soldier:1567962392921505963> Soldado", value: `<@${userId}>`, inline: true },
                 { name: "<:rank:1567997890356445373> Rango", value: `**${rankName}** ${code}`, inline: true },

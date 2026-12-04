@@ -1,8 +1,7 @@
 // modules/personnel/commands/personal.js
 "use strict";
 
-const { SlashCommandBuilder } = require("discord.js");
-const coreConfig = require("../../../core/config");
+const { SlashCommandBuilder, ChannelType } = require("discord.js");
 const { RANK_HIERARCHY, KNOWN_DIVISIONS } = require("../../../core/identity");
 const service = require("../service");
 const ui = require("../ui");
@@ -109,6 +108,16 @@ module.exports = {
                         .setRequired(false)
                         .addChoices(...RANK_HIERARCHY.map(r => ({ name: r.name, value: r.name })))
                 )
+        )
+        .addSubcommand(sub =>
+            sub.setName("canal-vetos")
+                .setDescription("Configura o consulta el canal de Discord donde se publican los vetos para visualización general")
+                .addChannelOption(opt =>
+                    opt.setName("canal")
+                        .setDescription("Canal de texto o anuncios para publicar vetos (si se omite, muestra el canal activo)")
+                        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+                        .setRequired(false)
+                )
         ),
 
     async execute(bot, interaction) {
@@ -184,7 +193,7 @@ module.exports = {
                     : service.addCalendarMonths(now, 1);
             }
 
-            await service.applyVeto(bot, {
+            const vetoRecord = await service.applyVeto(bot, {
                 guild: interaction.guild,
                 targetUserId: target.id,
                 actorId: interaction.user.id,
@@ -199,8 +208,12 @@ module.exports = {
                 ? "Permanente"
                 : `hasta <t:${Math.floor(endDate / 1000)}:F>`;
 
+            const pubText = vetoRecord?.publishedChannelId
+                ? `\n📢 Publicado para visualización general en <#${vetoRecord.publishedChannelId}>.`
+                : "\nℹ️ *No hay canal público de vetos configurado (usa `/personal canal-vetos`).*";
+
             return interaction.editReply({
-                content: `🚫 Veto **${tipo}** aplicado a <@${target.id}> (${vigencia}).\n**Motivo:** ${motivo}`
+                content: `🚫 Veto **${tipo}** aplicado a <@${target.id}> (${vigencia}).\n**Motivo:** ${motivo}${pubText}`
             });
         }
 
@@ -210,6 +223,7 @@ module.exports = {
             const motivo = interaction.options.getString("motivo");
 
             const res = await service.liftVeto(bot, {
+                guild: interaction.guild,
                 targetUserId: target.id,
                 actorId: interaction.user.id,
                 actorTag: interaction.user.tag || interaction.user.username,
@@ -220,8 +234,47 @@ module.exports = {
                 return interaction.editReply({ content: `ℹ️ ${res.message}` });
             }
 
+            const pubText = res.publishedChannelId
+                ? `\n📢 Actualización publicada en <#${res.publishedChannelId}>.`
+                : "";
+
             return interaction.editReply({
-                content: `✅ Veto retirado para <@${target.id}>.\n**Motivo:** ${motivo}\n*Nota: Sus roles anteriores no se restauran automáticamente; deberá verificarse si desea reingresar.*`
+                content: `✅ Veto retirado para <@${target.id}>.\n**Motivo:** ${motivo}${pubText}\n*Nota: Sus roles anteriores no se restauran automáticamente; deberá verificarse si desea reingresar.*`
+            });
+        }
+
+        if (sub === "canal-vetos") {
+            await interaction.deferReply({ ephemeral: true });
+            const canal = interaction.options.getChannel("canal");
+
+            if (canal) {
+                await service.setVetoesChannel(bot, canal.id);
+                return interaction.editReply({
+                    content:
+                        `✅ **Canal general de vetos configurado:** <#${canal.id}>\n` +
+                        `• Cada vez que se aplique o retire un veto (manual o automáticamente), se enviará el boletín correspondiente a este canal.`
+                });
+            }
+
+            const current = await service.getVetoesChannelInfo(bot, interaction.guild);
+            if (!current?.channel) {
+                return interaction.editReply({
+                    content:
+                        `ℹ️ Actualmente **no hay ningún canal general de vetos configurado**.\n` +
+                        `• Usa \`/personal canal-vetos canal:#tu-canal\` o define \`CHANNEL_VETOES\` en \`.env\` (o crea un canal llamado \`#vetos\` / \`#vetados\`).`
+                });
+            }
+
+            const originLabel = {
+                DB: "Configurado mediante `/personal canal-vetos`",
+                ENV: "Configurado por variable `.env` (`CHANNEL_VETOES`)",
+                AUTO: "Detectado automáticamente por nombre del canal"
+            }[current.source] || "Configurado";
+
+            return interaction.editReply({
+                content:
+                    `📢 **Canal general de vetos activo:** <#${current.channel.id}>\n` +
+                    `• **Origen:** ${originLabel}`
             });
         }
     }
