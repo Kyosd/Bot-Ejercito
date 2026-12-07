@@ -13,6 +13,25 @@ const coreConfig = require("../../../core/config");
 const service = require("../service");
 const ui = require("../ui");
 const state = require("../state");
+const sanctionsService = require("../../sanctions/service");
+const sanctionsConfig = require("../../sanctions/config");
+const sanctionsEmbeds = require("../../sanctions/embeds");
+const logSanction = require("../../sanctions/logs");
+
+async function getActiveSanctions(bot, userId) {
+    return bot.db.all(
+        "SELECT * FROM sanctions WHERE soldier_id = ? AND status = 'ACTIVE' ORDER BY id DESC",
+        [userId]
+    ).catch(() => []);
+}
+
+async function buildAdvPayload(bot, guild, targetUserId, banner = null) {
+    const [snapshot, activeSanctions] = await Promise.all([
+        service.getMemberSnapshot(bot, guild, targetUserId),
+        getActiveSanctions(bot, targetUserId)
+    ]);
+    return ui.buildAdvPanel(snapshot, activeSanctions, banner);
+}
 
 module.exports = {
     name: "interactionCreate",
@@ -365,6 +384,274 @@ module.exports = {
 
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
                 return interaction.editReply(ui.buildMemberCard(snapshot));
+            }
+
+            // ========================================================
+            // GESTIÓN INTEGRADA DE ADVERTENCIAS (ADV) EN FICHA DE PERSONAL
+            // ========================================================
+            if (interaction.isButton() && id.startsWith("PERS_ADV_PANEL_")) {
+                await interaction.deferUpdate();
+                const targetUserId = id.replace("PERS_ADV_PANEL_", "");
+                return interaction.editReply(await buildAdvPayload(bot, interaction.guild, targetUserId));
+            }
+
+            if (interaction.isButton() && id.startsWith("PERS_ADV_BACK_")) {
+                await interaction.deferUpdate();
+                const targetUserId = id.replace("PERS_ADV_BACK_", "");
+                const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
+                return interaction.editReply(ui.buildMemberCard(snapshot));
+            }
+
+            if (interaction.isStringSelectMenu() && id.startsWith("PERS_ADV_ADD_PICK_")) {
+                const targetUserId = id.replace("PERS_ADV_ADD_PICK_", "");
+                const levelId = interaction.values?.[0] || "ADV_1";
+                const levelDef = sanctionsConfig.LEVELS[levelId] || sanctionsConfig.LEVELS.ADV_1;
+
+                const modal = new ModalBuilder()
+                    .setCustomId(`PERS_ADV_APPLY_MODAL:${targetUserId}:${levelDef.id}`)
+                    .setTitle(`Aplicar ${levelDef.name}`.slice(0, 45));
+
+                modal.addComponents(
+                    new ActionRowBuilder().addComponents(
+                        new TextInputBuilder()
+                            .setCustomId("reason")
+                            .setLabel("Infracción o motivo oficial")
+                            .setPlaceholder("Describe la falta disciplinaria...")
+                            .setStyle(TextInputStyle.Paragraph)
+                            .setRequired(true)
+                            .setMaxLength(500)
+                    ),
+                    new ActionRowBuilder().addComponents(
+                        new TextInputBuilder()
+                            .setCustomId("fine")
+                            .setLabel(`Multa económica % (0 - ${levelDef.maxFine}, opcional)`)
+                            .setPlaceholder(`Ej: 0 (Máximo permitido: ${levelDef.maxFine}%)`)
+                            .setStyle(TextInputStyle.Short)
+                            .setRequired(false)
+                            .setMaxLength(4)
+                    ),
+                    new ActionRowBuilder().addComponents(
+                        new TextInputBuilder()
+                            .setCustomId("evidence")
+                            .setLabel("Pruebas o enlaces (opcional)")
+                            .setPlaceholder("Enlaces de capturas o descripción breve...")
+                            .setStyle(TextInputStyle.Short)
+                            .setRequired(false)
+                            .setMaxLength(300)
+                    ),
+                    new ActionRowBuilder().addComponents(
+                        new TextInputBuilder()
+                            .setCustomId("observations")
+                            .setLabel("Observaciones adicionales (opcional)")
+                            .setStyle(TextInputStyle.Paragraph)
+                            .setRequired(false)
+                            .setMaxLength(400)
+                    )
+                );
+
+                if (levelDef.maxDemotion > 0) {
+                    modal.addComponents(
+                        new ActionRowBuilder().addComponents(
+                            new TextInputBuilder()
+                                .setCustomId("demotion")
+                                .setLabel(`Degradación de rangos (0 - ${levelDef.maxDemotion}, opcional)`)
+                                .setPlaceholder(`0 a ${levelDef.maxDemotion}`)
+                                .setStyle(TextInputStyle.Short)
+                                .setRequired(false)
+                                .setMaxLength(2)
+                        )
+                    );
+                }
+
+                return interaction.showModal(modal);
+            }
+
+            if (interaction.isModalSubmit() && id.startsWith("PERS_ADV_APPLY_MODAL:")) {
+                await interaction.deferUpdate();
+                const parts = id.split(":");
+                const targetUserId = parts[1];
+                const levelId = parts[2];
+                const levelDef = sanctionsConfig.LEVELS[levelId] || sanctionsConfig.LEVELS.ADV_1;
+
+                const reason = interaction.fields.getTextInputValue("reason").trim();
+                const fineRaw = interaction.fields.getTextInputValue("fine")?.trim() || "0";
+                const evidence = interaction.fields.getTextInputValue("evidence")?.trim() || "No proporcionadas";
+                const observations = interaction.fields.getTextInputValue("observations")?.trim() || null;
+
+                let demotionInput = 0;
+                if (levelDef.maxDemotion > 0) {
+                    try {
+                        const demRaw = interaction.fields.getTextInputValue("demotion")?.trim() || "0";
+                        demotionInput = Math.max(0, Math.min(levelDef.maxDemotion, parseInt(demRaw, 10) || 0));
+                    } catch (_) {}
+                }
+
+                const fineInput = Number(fineRaw);
+                if (Number.isNaN(fineInput) || fineInput < 0 || fineInput > levelDef.maxFine) {
+                    return interaction.editReply(
+                        await buildAdvPayload(
+                            bot,
+                            interaction.guild,
+                            targetUserId,
+                            `⛔ **Multa inválida (\`${fineRaw}%\`):** para **${levelDef.name}** debe ser entre \`0%\` y \`${levelDef.maxFine}%\`.`
+                        )
+                    );
+                }
+
+                const now = Date.now();
+                const soldierTag = `<@${targetUserId}>`;
+                const generalTag = `<@${interaction.user.id}>`;
+
+                const result = await sanctionsService.applyDisciplinaryMeasure(bot, {
+                    guild: interaction.guild,
+                    soldierId: targetUserId,
+                    soldierTag,
+                    levelId: levelDef.id,
+                    reason,
+                    evidence,
+                    observations,
+                    finePercentage: Math.trunc(fineInput),
+                    demotionRanks: demotionInput,
+                    issuedBy: interaction.user.id,
+                    issuedByTag: interaction.user.tag || interaction.user.username
+                });
+
+                if (result.alreadyAtLimit) {
+                    return interaction.editReply(
+                        await buildAdvPayload(
+                            bot,
+                            interaction.guild,
+                            targetUserId,
+                            `ℹ️ ${soldierTag} ya alcanzó **4/4 advertencias** y figura con **BAJA** institucional.`
+                        )
+                    );
+                }
+
+                // Publicar boletín disciplinario en canal de sanciones
+                const sanctionsChannelId = sanctionsConfig.sanctionsChannel || coreConfig.channels.sanctions;
+                if (sanctionsChannelId) {
+                    const sanctionsChannel = await bot.client.channels.fetch(sanctionsChannelId).catch(() => null);
+                    if (sanctionsChannel?.isTextBased()) {
+                        const noticeEmbed = sanctionsEmbeds.sanctionNoticeEmbed(result, {
+                            soldierId: targetUserId,
+                            soldierTag,
+                            reason,
+                            evidence,
+                            observations,
+                            generalTag,
+                            timestamp: now
+                        });
+                        await sanctionsChannel.send({ embeds: [noticeEmbed] }).catch(() => null);
+                    }
+                }
+
+                // Notificar por DM al efectivo
+                const targetUser = await bot.client.users.fetch(targetUserId).catch(() => null);
+                if (targetUser?.send) {
+                    const dmText =
+                        `📋 **EXPEDIENTE DISCIPLINARIO MILITAR — EJÉRCITO NACIONAL**\n\n` +
+                        `Se ha registrado la siguiente medida en tu hoja de servicios:\n` +
+                        `• **Nivel:** **${levelDef.name}**\n` +
+                        `• **Motivo:** ${reason}\n` +
+                        (result.finePercentage > 0 ? `• **Multa económica:** **${result.finePercentage}%**\n` : "") +
+                        (result.observationUntil ? `• **Estado de Observación:** Hasta <t:${Math.floor(result.observationUntil / 1000)}:f>\n` : "") +
+                        (result.demotionResult ? `• **Degradación:** Pasas de **${result.demotionResult.oldRank}** a **${result.demotionResult.newRank}**\n` : "") +
+                        (result.autoDischarged ? `• **Sentencia:** **EXPULSIÓN / BAJA INSTITUCIONAL** y veto aplicado.\n` : "") +
+                        `• **Oficial Instructor:** ${generalTag}`;
+                    await targetUser.send(dmText).catch(() => null);
+                }
+
+                await logSanction(
+                    bot,
+                    result.isCourtMartial ? "baja_automatica_3_advertencias" : "sanción_creada",
+                    interaction.user.id,
+                    targetUserId,
+                    `${levelDef.name} — ${reason}${result.finePercentage > 0 ? ` [Multa: ${result.finePercentage}%]` : ""}`
+                ).catch(() => null);
+
+                const banner =
+                    `✅ **${levelDef.name} aplicada** (\`${result.newWarning}/4\`).` +
+                    (result.autoDischarged ? " 🚨 **Baja automática y veto aplicados.**" : "");
+                return interaction.editReply(await buildAdvPayload(bot, interaction.guild, targetUserId, banner));
+            }
+
+            if (interaction.isButton() && id.startsWith("PERS_ADV_REMOVE_LAST_")) {
+                await interaction.deferUpdate();
+                const targetUserId = id.replace("PERS_ADV_REMOVE_LAST_", "");
+
+                const remaining = await sanctionsService.removeOneWarning(
+                    bot,
+                    targetUserId,
+                    interaction.user.id,
+                    "Anulación de última advertencia desde ficha de personal",
+                    interaction.guild
+                );
+
+                if (remaining < 4) {
+                    await bot.db.run(
+                        "DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'",
+                        [targetUserId]
+                    ).catch(() => null);
+                }
+
+                await logSanction(
+                    bot,
+                    "anular_ultima_advertencia",
+                    interaction.user.id,
+                    targetUserId,
+                    "Última advertencia anulada desde ficha de personal"
+                ).catch(() => null);
+
+                return interaction.editReply(
+                    await buildAdvPayload(
+                        bot,
+                        interaction.guild,
+                        targetUserId,
+                        `✅ Última advertencia anulada. Conteo actual: **${remaining}/4**.`
+                    )
+                );
+            }
+
+            if (interaction.isButton() && id.startsWith("PERS_ADV_RESET_CONFIRM_")) {
+                await interaction.deferUpdate();
+                const targetUserId = id.replace("PERS_ADV_RESET_CONFIRM_", "");
+                const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
+                return interaction.editReply(ui.buildAdvResetConfirmView(snapshot));
+            }
+
+            if (interaction.isButton() && id.startsWith("PERS_ADV_RESET_DO_")) {
+                await interaction.deferUpdate();
+                const targetUserId = id.replace("PERS_ADV_RESET_DO_", "");
+
+                await sanctionsService.removeAllWarnings(
+                    bot,
+                    targetUserId,
+                    interaction.user.id,
+                    "Anulación total de advertencias desde ficha de personal",
+                    interaction.guild
+                );
+
+                await bot.db.run(
+                    "DELETE FROM hours_blocked WHERE user_id = ? AND reason LIKE '%CORTE MARCIAL%'",
+                    [targetUserId]
+                ).catch(() => null);
+
+                await logSanction(
+                    bot,
+                    "anular_advertencias",
+                    interaction.user.id,
+                    targetUserId,
+                    "Se anularon las advertencias activas desde ficha de personal"
+                ).catch(() => null);
+
+                return interaction.editReply(
+                    await buildAdvPayload(
+                        bot,
+                        interaction.guild,
+                        targetUserId,
+                        "♻️ Todas las advertencias activas han sido anuladas (historial preservado)."
+                    )
+                );
             }
         } catch (err) {
             console.error("[personnel] Error en interacción:", err);

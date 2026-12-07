@@ -324,8 +324,8 @@ module.exports = {
             const resolvedRank = resolveMemberRank(member);
             const divDetails = resolveMemberDivisionDetails(member, "Sin división");
             const resolvedDiv = divDetails.division;
-            const rankName = resolvedRank.rank || p?.rank || "Recluta";
-            const rankCode = resolvedRank.code || p?.rank_code || rankCodeFor(rankName);
+            const rankName = resolvedRank.role ? resolvedRank.rank : (p?.rank || "Sin rango");
+            const rankCode = resolvedRank.role ? resolvedRank.code : (p?.rank_code || rankCodeFor(rankName, ""));
 
             let status = p?.institutional_status || "ACTIVO";
             if (vetoMap.has(member.id)) status = `VETADO (${vetoMap.get(member.id).veto_type})`;
@@ -400,8 +400,13 @@ module.exports = {
             )
         );
 
-        const rank = resolvedRank?.rank || profile?.rank || "Recluta";
-        const rankCode = resolvedRank?.code || profile?.rank_code || rankCodeFor(rank);
+        const isPoliceAllyOnly = Boolean(member && !resolvedRank?.role && divDetails?.externalFactions?.length > 0);
+        const rank = resolvedRank?.role
+            ? resolvedRank.rank
+            : (isPoliceAllyOnly ? "Policía Nacional (Aliado)" : (profile?.rank || "Sin rango"));
+        const rankCode = resolvedRank?.role
+            ? resolvedRank.code
+            : (isPoliceAllyOnly ? "" : (profile?.rank_code || rankCodeFor(rank, "")));
         const division = divDetails ? divDetails.division : (profile?.division || "Sin división");
 
         return {
@@ -416,6 +421,7 @@ module.exports = {
             rankCode,
             division,
             divisionRank: divDetails?.divisionRank || null,
+            medals: divDetails?.medals || [],
             joinedAt: profile?.joined_at || member?.joinedTimestamp || null,
             institutionalStatus: profile?.institutional_status || (hasInstitutionalRole ? "ACTIVE" : "INACTIVE"),
             warnings: Number(warnRow?.warnings || 0),

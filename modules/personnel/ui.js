@@ -11,6 +11,7 @@ const {
 
 const coreConfig = require("../../core/config");
 const { RANK_HIERARCHY, KNOWN_DIVISIONS } = require("../../core/identity");
+const sanctionsConfig = require("../sanctions/config");
 
 const PAGE_SIZE = 8;
 
@@ -169,6 +170,7 @@ module.exports = {
                 `**Identificador:** ${snapshot.plate ? `\`[${snapshot.plate}] ${snapshot.displayName} ${snapshot.rankCode}\`` : "`Sin placa`"}\n` +
                 `**Rango:** **${snapshot.rank}** ${snapshot.rankCode}\n` +
                 `**División:** **${snapshot.division}**${snapshot.divisionRank ? ` (\`${snapshot.divisionRank}\`)` : ""}\n` +
+                (snapshot.medals?.length ? `**Condecoraciones:** ${snapshot.medals.map(m => `\`${m}\``).join(", ")}\n` : "") +
                 `**Fecha de ingreso:** ${formatDateShort(snapshot.joinedAt)}\n` +
                 `**Estado institucional:** \`${snapshot.institutionalStatus}\`\n` +
                 `**Advertencias activas:** \`${snapshot.warnings}/4\`\n` +
@@ -187,6 +189,10 @@ module.exports = {
             new ButtonBuilder()
                 .setCustomId(`PERS_HISTORY_${snapshot.userId}`)
                 .setLabel("Consultar Historial")
+                .setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_PANEL_${snapshot.userId}`)
+                .setLabel("⚠️ Gestionar ADV")
                 .setStyle(ButtonStyle.Secondary),
             new ButtonBuilder()
                 .setCustomId(`PERS_DISCHARGE_MODAL_${snapshot.userId}`)
@@ -224,6 +230,118 @@ module.exports = {
         const row2 = new ActionRowBuilder().addComponents(row2Buttons);
 
         return { embeds: [embed], components: [row1, row2] };
+    },
+
+    buildAdvPanel(snapshot, activeSanctions = [], statusBanner = null) {
+        const activeCount = Number(snapshot.warnings || 0);
+        const listLines = activeSanctions.length
+            ? activeSanctions.slice(0, 8).map((s, idx) => {
+                const levelDef = sanctionsConfig.LEVELS[s.sanction_type] || null;
+                const label = levelDef ? levelDef.name : (s.sanction_type === "LLAMADO_ATENCION" ? "Llamado de Atención" : `Advertencia ${s.warning_number}/4`);
+                const fine = Number(s.fine_percentage || 0) > 0 ? ` • Multa: ${s.fine_percentage}%` : "";
+                const dateStr = s.timestamp ? `<t:${Math.floor(Number(s.timestamp) / 1000)}:d>` : "N/A";
+                return `**${idx + 1}. ${label}** (\`${s.warning_number}/4\`${fine})\n└ *Motivo:* ${String(s.reason || "Sin especificar").slice(0, 140)} (${dateStr})`;
+            }).join("\n\n")
+            : "*No registra advertencias activas actualmente.*";
+
+        const descParts = [];
+        if (statusBanner) {
+            descParts.push(statusBanner);
+        }
+        descParts.push(
+            `**Efectivo:** <@${snapshot.userId}> (\`${snapshot.displayName}\`)\n` +
+            `**Rango / División:** **${snapshot.rank}** • **${snapshot.division}**\n` +
+            `**Conteo actual:** \`${activeCount}/4\` advertencias activas`
+        );
+
+        const embed = new EmbedBuilder()
+            .setColor(activeCount >= 3 ? coreConfig.colors.danger : (activeCount > 0 ? coreConfig.colors.warning : coreConfig.colors.embed))
+            .setTitle(`⚠️ GESTIÓN DE ADVERTENCIAS (ADV) — ${snapshot.displayName}`)
+            .setDescription(descParts.join("\n\n").slice(0, 4096))
+            .addFields({
+                name: `📋 Advertencias Activas (${activeSanctions.length})`,
+                value: listLines.slice(0, 1024),
+                inline: false
+            })
+            .setFooter({ text: "Comando de Personal • Régimen Disciplinario" })
+            .setTimestamp();
+
+        coreConfig.applyInstitutionThumbnail(embed);
+
+        const levelSelect = new StringSelectMenuBuilder()
+            .setCustomId(`PERS_ADV_ADD_PICK_${snapshot.userId}`)
+            .setPlaceholder("➕ Aplicar advertencia o llamado de atención...")
+            .addOptions([
+                {
+                    label: "1. Llamado de Atención (Cuenta 1/4 sin ser 1/3)",
+                    description: "Advertencia verbal preventiva • Multa máxima 20%",
+                    value: "LLAMADO"
+                },
+                {
+                    label: "2. 1/3 Advertencia (Falta Leve)",
+                    description: "Advertencia escrita • Multa máxima 40%",
+                    value: "ADV_1"
+                },
+                {
+                    label: "3. 2/3 Advertencia (Falta Moderada)",
+                    description: "Observación 7 días, posible degradación • Multa máx 50%",
+                    value: "ADV_2"
+                },
+                {
+                    label: "4. 3/3 Advertencia (Falta Grave / Expulsión)",
+                    description: "Expulsión, veto y remisión a Cúpula • Multa máx 100%",
+                    value: "ADV_3"
+                }
+            ]);
+
+        const row1 = new ActionRowBuilder().addComponents(levelSelect);
+
+        const row2 = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_REMOVE_LAST_${snapshot.userId}`)
+                .setLabel("↩️ Anular Última ADV")
+                .setStyle(ButtonStyle.Secondary)
+                .setDisabled(activeCount <= 0 && activeSanctions.length === 0),
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_RESET_CONFIRM_${snapshot.userId}`)
+                .setLabel("♻️ Anular Todas")
+                .setStyle(ButtonStyle.Danger)
+                .setDisabled(activeCount <= 0 && activeSanctions.length === 0),
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_BACK_${snapshot.userId}`)
+                .setLabel("⬅️ Volver a Ficha")
+                .setStyle(ButtonStyle.Primary)
+        );
+
+        return { embeds: [embed], components: [row1, row2] };
+    },
+
+    buildAdvResetConfirmView(snapshot) {
+        const embed = new EmbedBuilder()
+            .setColor(coreConfig.colors.danger)
+            .setTitle("⚠️ CONFIRMAR ANULACIÓN TOTAL DE ADV")
+            .setDescription(
+                `¿Confirmas **anular todas las advertencias activas** de <@${snapshot.userId}> (\`${snapshot.displayName}\`)?\n\n` +
+                `• **Advertencias activas actuales:** \`${snapshot.warnings}/4\`\n` +
+                `• Se retirarán los roles disciplinarios y bloqueos por Corte Marcial (el historial quedará marcado como anulado).`
+            )
+            .setFooter({ text: "Comando de Personal • Régimen Disciplinario" })
+            .setTimestamp();
+
+        coreConfig.applyInstitutionThumbnail(embed);
+
+        const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_RESET_DO_${snapshot.userId}`)
+                .setLabel("✅ Confirmar Anulación Total")
+                .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+                .setCustomId(`PERS_ADV_PANEL_${snapshot.userId}`)
+                .setLabel("❌ Cancelar")
+                .setStyle(ButtonStyle.Secondary)
+        );
+
+        return { embeds: [embed], components: [row] };
     },
 
     buildDischargeConfirmView(snapshot, dischargeType, reason, actorUser, confirmToken) {

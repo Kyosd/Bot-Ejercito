@@ -1,7 +1,8 @@
 "use strict";
 
 const RANK_HIERARCHY = [
-    { name: "General", code: "☆Gral☆", level: 95, keywords: ["general de ejercito", "comandante general", "general", "gral"] },
+    { name: "Director General", code: "☆DG☆", level: 100, keywords: ["director general"] },
+    { name: "General", code: "☆Gral☆", level: 95, keywords: ["general"] },
     { name: "Mayor General", code: "☆MG☆", level: 92, keywords: ["mayor general"] },
     { name: "Brigadier General", code: "☆BG☆", level: 90, keywords: ["brigadier general"] },
     { name: "Coronel", code: "☆Col☆", level: 85, keywords: ["coronel", "col"] },
@@ -12,26 +13,28 @@ const RANK_HIERARCHY = [
     { name: "Subteniente", code: "☆ST☆", level: 60, keywords: ["subteniente", "sub teniente"] },
     { name: "Sargento Mayor", code: "☆SM☆", level: 55, keywords: ["sargento mayor"] },
     { name: "Sargento Primero", code: "☆SP☆", level: 52, keywords: ["sargento primero"] },
-    { name: "Sargento Viceprimero", code: "☆SV☆", level: 50, keywords: ["sargento viceprimero", "sargento vice primero"] },
+    { name: "Sargento Vice Primero", code: "☆SV☆", level: 50, keywords: ["sargento vice primero", "sargento viceprimero"] },
     { name: "Sargento Segundo", code: "☆SS☆", level: 48, keywords: ["sargento segundo"] },
-    { name: "Sargento", code: "☆Sg☆", level: 46, keywords: ["sargento", "sgto", "sgt"] },
     { name: "Cabo Primero", code: "☆CB1☆", level: 42, keywords: ["cabo primero"] },
     { name: "Cabo Segundo", code: "☆CB2☆", level: 40, keywords: ["cabo segundo"] },
     { name: "Cabo Tercero", code: "☆CB3☆", level: 38, keywords: ["cabo tercero"] },
-    { name: "Cabo", code: "☆C☆", level: 35, keywords: ["cabo"] },
-    { name: "Dragoneante", code: "☆Dg☆", level: 25, keywords: ["dragoneante"] },
-    { name: "Soldado Profesional", code: "☆SLP☆", level: 23, keywords: ["soldado profesional"] },
-    { name: "Soldado", code: "☆S☆", level: 20, keywords: ["soldado regular", "soldado"] },
-    { name: "Soldado Cadete", code: "☆SC☆", level: 15, keywords: ["soldado cadete", "cadete"] },
-    { name: "Recluta", code: "☆R☆", level: 10, keywords: ["recluta", "aspirante"] }
+    { name: "Soldado Razo", code: "☆S☆", level: 20, keywords: ["soldado razo", "soldado raso", "soldado"] },
+    { name: "Soldado Cadete", code: "☆SC☆", level: 10, keywords: ["soldado cadete", "cadete"] }
 ];
 
-const RANK_CODES = Object.fromEntries(
-    RANK_HIERARCHY.flatMap(r => {
-        const plain = r.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-        return plain !== r.name ? [[r.name, r.code], [plain, r.code]] : [[r.name, r.code]];
-    })
-);
+const RANK_CODES = {
+    ...Object.fromEntries(
+        RANK_HIERARCHY.flatMap(r => {
+            const plain = r.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            return plain !== r.name ? [[r.name, r.code], [plain, r.code]] : [[r.name, r.code]];
+        })
+    ),
+    // Compatibilidad histórica para registros antiguos en base de datos
+    Cabo: "☆C☆",
+    Sargento: "☆Sg☆",
+    Soldado: "☆S☆",
+    Recluta: "☆R☆"
+};
 
 const KNOWN_DIVISIONS = [
     { name: "Fuerzas Especiales", keywords: ["fuerzas especiales", "fuerza especial", "special forces", "ffee"] },
@@ -99,17 +102,21 @@ function cleanRoleDisplayName(roleName) {
 
 function classifySectionKind(cleanNorm) {
     if (!cleanNorm) return "OTHER";
+    if (/\b(policia\s*nacional|cupula\s*policia)\b/.test(cleanNorm)) return "EXTERNAL_FACTION";
     if (/\b(division(es)?|unidades\s*(especiales|tacticas|ejc)?)\b/.test(cleanNorm)) return "DIVISIONS_MASTER";
     if (/\b(cursos?|capacitacion(es)?|entrenamiento|especialidades)\b/.test(cleanNorm)) return "COURSES";
     if (/\b(advertencias?|sancion(es)?|disciplina|multas?)\b/.test(cleanNorm)) return "SANCTIONS";
-    if (/\b(sub\s*oficiales|oficiales(\s+superiores|\s+generales|\s+subalternos)?|tropa|academia(\s+militar)?|alto\s*mando|rangos?|escalafon|cupula)\b/.test(cleanNorm)) {
-        return "RANKS";
-    }
-    if (/\b(medallas?|condecoraciones?|logros?|premios?|bots?|staff|admin(istracion)?|moderacion|soporte|pings?|notificaciones?|verificacion|estado|ausencias?|vetos?|ejercito\s*nacional)\b/.test(cleanNorm)) {
-        return "SYSTEM";
+    if (/\b(medallas?|condecoraciones?|distinciones?|premios?|honores?)\b/.test(cleanNorm)) {
+        return "MEDALS";
     }
     if (/\b(rrhh|recursos\s*humanos|asuntos\s*internos|estado\s*mayor|direccion\s*general|administrativo)\b/.test(cleanNorm)) {
         return "AREA";
+    }
+    if (/\b(general(es)?|cupula(\s+general)?|ayudante\s*cupula|soldados?|sub\s*oficiales|oficiales(\s+superiores|\s+generales|\s+subalternos)?|tropa|academia(\s+militar)?|alto\s*mando|rangos?|escalafon)\b/.test(cleanNorm)) {
+        return "RANKS";
+    }
+    if (/\b(logros?|bots?|staff|admin(istracion)?|moderacion|soporte|pings?|notificaciones?|verificacion|estado|ausencias?|vetos?|ejercito\s*nacional)\b/.test(cleanNorm)) {
+        return "SYSTEM";
     }
     return "UNKNOWN";
 }
@@ -126,7 +133,7 @@ function getSortedRoles(collectionOrMap) {
 
 /**
  * Parsea la jerarquía completa de roles del servidor en orden descendente de posición:
- * separador -> división -> rango de división, además de cursos, áreas y rangos generales.
+ * separador -> división -> rango de división, además de cursos, áreas, medallas, facciones aliadas y rangos generales.
  */
 function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
     const guildRoles = guild?.roles?.cache?.size > 1
@@ -136,6 +143,8 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
     const divisions = [];
     const areas = [];
     const courses = [];
+    const medals = [];
+    const externalFactions = [];
     const excludedFromMainRankIds = new Set();
 
     let inDivisionsBlock = false;
@@ -161,7 +170,15 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
             }
 
             if (inDivisionsBlock) {
-                if (kind === "COURSES" || kind === "SANCTIONS" || kind === "RANKS" || kind === "SYSTEM" || kind === "AREA") {
+                if (
+                    kind === "COURSES" ||
+                    kind === "MEDALS" ||
+                    kind === "SANCTIONS" ||
+                    kind === "RANKS" ||
+                    kind === "SYSTEM" ||
+                    kind === "AREA" ||
+                    kind === "EXTERNAL_FACTION"
+                ) {
                     inDivisionsBlock = false;
                     currentDivision = null;
                 } else {
@@ -178,10 +195,19 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
             }
 
             currentSection = { kind, name: cleanName, separatorRole: role, roles: [] };
-            if (kind === "COURSES" || kind === "SANCTIONS" || kind === "SYSTEM" || kind === "AREA") {
+            if (
+                kind === "COURSES" ||
+                kind === "MEDALS" ||
+                kind === "SANCTIONS" ||
+                kind === "SYSTEM" ||
+                kind === "AREA" ||
+                kind === "EXTERNAL_FACTION"
+            ) {
                 excludedFromMainRankIds.add(role.id);
                 if (kind === "AREA") {
                     areas.push({ name: cleanName, separatorRole: role, rankRoles: [] });
+                } else if (kind === "EXTERNAL_FACTION") {
+                    externalFactions.push({ name: cleanName, separatorRole: role, roles: [] });
                 }
             }
             continue;
@@ -194,6 +220,20 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
             currentDivision = null;
             currentSection = { kind: "SYSTEM", name: cleanName, separatorRole: null, roles: [] };
             excludedFromMainRankIds.add(role.id);
+            continue;
+        }
+
+        // Roles de facción policial aliada (no pertenecen al Ejército)
+        if (currentSection?.kind === "EXTERNAL_FACTION" || /\bpolicia\s*nacional\b/.test(cleanNorm)) {
+            inDivisionsBlock = false;
+            currentDivision = null;
+            excludedFromMainRankIds.add(role.id);
+            let lastExt = externalFactions[externalFactions.length - 1];
+            if (!lastExt) {
+                lastExt = { name: "Policía Nacional", separatorRole: null, roles: [] };
+                externalFactions.push(lastExt);
+            }
+            lastExt.roles.push(role);
             continue;
         }
 
@@ -215,6 +255,9 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
         if (currentSection?.kind === "COURSES") {
             excludedFromMainRankIds.add(role.id);
             courses.push(role);
+        } else if (currentSection?.kind === "MEDALS") {
+            excludedFromMainRankIds.add(role.id);
+            medals.push(role);
         } else if (currentSection?.kind === "SANCTIONS" || currentSection?.kind === "SYSTEM") {
             excludedFromMainRankIds.add(role.id);
         } else if (currentSection?.kind === "AREA") {
@@ -228,6 +271,8 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
         divisions,
         areas,
         courses,
+        medals,
+        externalFactions,
         excludedFromMainRankIds
     };
 }
@@ -236,7 +281,7 @@ function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
  * Resuelve automáticamente el rango militar más alto de un miembro según sus roles de Discord.
  */
 function resolveMemberRank(member) {
-    const fallback = { rank: "Recluta", code: "☆R☆", level: 10, role: null };
+    const fallback = { rank: "Sin rango", code: "☆R☆", level: 0, role: null };
     if (!member || !member.roles?.cache) return fallback;
 
     const memberRoles = getSortedRoles(member.roles.cache);
@@ -247,7 +292,7 @@ function resolveMemberRank(member) {
     );
     const pool = eligibleRoles.length > 0
         ? eligibleRoles
-        : memberRoles.filter(r => !isSeparatorRole(r.name));
+        : [];
 
     let bestMatch = null;
     for (const role of pool) {
@@ -287,6 +332,8 @@ function resolveMemberDivisionDetails(member, fallback = "Sin división") {
         divisions: [],
         areas: [],
         courses: [],
+        medals: [],
+        externalFactions: [],
         matched: false
     };
     if (!member || !member.roles?.cache) return empty;
@@ -313,7 +360,7 @@ function resolveMemberDivisionDetails(member, fallback = "Sin división") {
 
     // 2. Respaldo con divisiones conocidas si no hay bloque «DIVISIONES» en el servidor/mock
     if (matchedDivisions.length === 0) {
-        const roles = getSortedRoles(member.roles.cache).filter(r => !structure.excludedFromMainRankIds.has(r.id) || structure.divisions.length === 0);
+        const roles = getSortedRoles(member.roles.cache).filter(r => !structure.excludedFromMainRankIds.has(r.id));
         for (const div of KNOWN_DIVISIONS) {
             const foundRole = roles.find(role => {
                 const roleNameNorm = normalizeText(cleanRoleDisplayName(role.name));
@@ -354,6 +401,25 @@ function resolveMemberDivisionDetails(member, fallback = "Sin división") {
         .filter(r => memberRoleIds.has(r.id))
         .map(r => cleanRoleDisplayName(r.name));
 
+    // 5. Medallas / Condecoraciones bajo separador MEDALLAS
+    const matchedMedals = structure.medals
+        .filter(r => memberRoleIds.has(r.id))
+        .map(r => cleanRoleDisplayName(r.name));
+
+    // 6. Facciones aliadas externas (ej: Policía Nacional / Cupula Policia Nacional)
+    const matchedExternal = [];
+    for (const ext of structure.externalFactions) {
+        const matchedRoles = ext.roles.filter(r => memberRoleIds.has(r.id));
+        const hasSep = ext.separatorRole ? memberRoleIds.has(ext.separatorRole.id) : false;
+        if (matchedRoles.length > 0 || hasSep) {
+            matchedExternal.push({
+                name: ext.name,
+                role: matchedRoles[0] ? cleanRoleDisplayName(matchedRoles[0].name) : null,
+                allRoles: matchedRoles.map(r => cleanRoleDisplayName(r.name))
+            });
+        }
+    }
+
     const primary = matchedDivisions[0] || null;
     return {
         division: primary ? primary.name : fallback,
@@ -361,8 +427,14 @@ function resolveMemberDivisionDetails(member, fallback = "Sin división") {
         divisions: matchedDivisions,
         areas: matchedAreas,
         courses: matchedCourses,
+        medals: matchedMedals,
+        externalFactions: matchedExternal,
         matched: Boolean(primary)
     };
+}
+
+function resolveMemberMedals(member) {
+    return resolveMemberDivisionDetails(member).medals;
 }
 
 /**
@@ -394,5 +466,6 @@ module.exports = {
     resolveMemberRank,
     resolveMemberDivisionDetails,
     resolveMemberDivision,
+    resolveMemberMedals,
     buildNickname
 };

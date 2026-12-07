@@ -431,9 +431,9 @@ module.exports = {
         const resolvedDivision = resolveMemberDivision(member, config.defaultDivision);
 
         let profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [request.user_id]);
-        const rank = resolved.rank || config.defaultRank;
+        const rank = resolved.role ? resolved.rank : config.defaultRank;
         const division = resolvedDivision || config.defaultDivision;
-        const code = resolved.code || rankCodeFor(rank);
+        const code = resolved.role ? resolved.code : rankCodeFor(rank);
         const plate = profile?.plate || await generateUniquePlate(db);
         const now = Date.now();
 

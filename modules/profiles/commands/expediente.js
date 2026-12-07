@@ -37,22 +37,26 @@ module.exports = {
         const resolvedRank = member ? resolveMemberRank(member) : null;
         const divDetails = member ? resolveMemberDivisionDetails(member, "Sin división") : null;
         const resolvedDivision = divDetails ? divDetails.division : null;
+        const roleMedals = divDetails?.medals || [];
+        const serializedRoleMedals = JSON.stringify(roleMedals);
 
         let profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
         if (!profile) {
-            const initRank = resolvedRank?.rank || "Recluta";
-            const initCode = resolvedRank?.code || "☆R☆";
+            const initRank = resolvedRank?.role
+                ? resolvedRank.rank
+                : (divDetails?.externalFactions?.length ? "Policía Nacional (Aliado)" : "Sin rango");
+            const initCode = resolvedRank?.role ? resolvedRank.code : (divDetails?.externalFactions?.length ? "" : "☆R☆");
             const initDiv = resolvedDivision || "Sin división";
             await db.run(
-                "INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, rank_code) VALUES (?, ?, ?, ?, '[]', ?)",
-                [userId, initRank, initDiv, Date.now(), initCode]
+                "INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, rank_code) VALUES (?, ?, ?, ?, ?, ?)",
+                [userId, initRank, initDiv, Date.now(), serializedRoleMedals, initCode]
             );
             profile = {
                 user_id: userId,
                 rank: initRank,
                 division: initDiv,
                 joined_at: Date.now(),
-                medals: "[]",
+                medals: serializedRoleMedals,
                 notes: "",
                 display_name: null,
                 plate: null,
@@ -61,15 +65,25 @@ module.exports = {
                 institutional_status: member ? "ACTIVE" : "INACTIVE"
             };
         } else if (member && resolvedRank) {
+            const effectiveRank = resolvedRank.role
+                ? resolvedRank.rank
+                : (divDetails?.externalFactions?.length ? "Policía Nacional (Aliado)" : resolvedRank.rank);
+            const effectiveCode = resolvedRank.role ? resolvedRank.code : "";
             // Sincronizar automáticamente en BD solo cuando el miembro sigue en el servidor
-            if (profile.rank !== resolvedRank.rank || profile.rank_code !== resolvedRank.code || profile.division !== resolvedDivision) {
+            if (
+                profile.rank !== effectiveRank ||
+                profile.rank_code !== effectiveCode ||
+                profile.division !== resolvedDivision ||
+                (profile.medals || "[]") !== serializedRoleMedals
+            ) {
                 await db.run(
-                    "UPDATE soldier_profiles SET rank = ?, rank_code = ?, division = ? WHERE user_id = ?",
-                    [resolvedRank.rank, resolvedRank.code, resolvedDivision, userId]
+                    "UPDATE soldier_profiles SET rank = ?, rank_code = ?, division = ?, medals = ? WHERE user_id = ?",
+                    [effectiveRank, effectiveCode, resolvedDivision, serializedRoleMedals, userId]
                 ).catch(() => null);
-                profile.rank = resolvedRank.rank;
-                profile.rank_code = resolvedRank.code;
+                profile.rank = effectiveRank;
+                profile.rank_code = effectiveCode;
                 profile.division = resolvedDivision;
+                profile.medals = serializedRoleMedals;
             }
         }
 
@@ -114,13 +128,16 @@ module.exports = {
             disciplinario += "\n<:verified:1565457686806397093> **Conducta:** `Impecable`";
         }
 
-        let medalsList = "Sin condecoraciones aún.";
-        try {
-            const parsed = JSON.parse(profile.medals || "[]");
-            if (Array.isArray(parsed) && parsed.length > 0) {
-                medalsList = parsed.join(" • ");
-            }
-        } catch (_) {}
+        let medalEntries = member ? [...roleMedals] : [];
+        if (medalEntries.length === 0) {
+            try {
+                const parsed = JSON.parse(profile.medals || "[]");
+                if (Array.isArray(parsed)) medalEntries = parsed;
+            } catch (_) {}
+        }
+        const medalsList = medalEntries.length > 0
+            ? medalEntries.map(m => `🎖️ ${m}`).join(" • ")
+            : "Sin condecoraciones aún.";
 
         const weekStart = await getWeekStart(db);
         const arrestsWeek = await db.get(
@@ -145,8 +162,13 @@ module.exports = {
             [userId]
         ).catch(() => ({ n: 0 }));
 
-        const code = resolvedRank?.code || profile.rank_code || rankCodeFor(profile.rank);
-        const rankName = resolvedRank?.rank || profile.rank || "Recluta";
+        const isPoliceAllyOnly = Boolean(member && !resolvedRank?.role && divDetails?.externalFactions?.length > 0);
+        const code = resolvedRank?.role
+            ? resolvedRank.code
+            : (isPoliceAllyOnly ? "" : (profile.rank_code || rankCodeFor(profile.rank, "")));
+        const rankName = resolvedRank?.role
+            ? resolvedRank.rank
+            : (isPoliceAllyOnly ? "Policía Nacional (Aliado)" : (profile.rank || "Sin rango"));
         const divisionName = resolvedDivision || profile.division || "Sin división";
 
         let divisionFieldValue = `**${divisionName}**`;
@@ -160,6 +182,13 @@ module.exports = {
         }
 
         const extraFields = [];
+        if (divDetails?.externalFactions?.length > 0) {
+            const extText = divDetails.externalFactions
+                .map(e => (e.role ? `• **${e.name}:** \`${e.role}\`` : `• **${e.name}**`))
+                .join("\n")
+                .slice(0, 1024);
+            extraFields.push({ name: "🤝 Facción Aliada", value: extText, inline: true });
+        }
         if (divDetails?.areas?.length > 0) {
             const areasText = divDetails.areas
                 .map(a => (a.rank ? `• **${a.name}:** \`${a.rank}\`` : `• **${a.name}**`))
@@ -176,7 +205,7 @@ module.exports = {
         }
 
         const identity = profile.plate
-            ? `\`[${profile.plate}] ${profile.display_name || targetUser.username} ${code}\``
+            ? `\`[${profile.plate}] ${profile.display_name || targetUser.username}${code ? ` ${code}` : ""}\``
             : "`Sin placa — pendiente de verificación`";
         const verified = profile.verified_at
             ? `<a:verified:1563959567191244892> Verificado <t:${Math.floor(Number(profile.verified_at) / 1000)}:d>`
@@ -197,7 +226,7 @@ module.exports = {
             .setDescription(`Identidad operativa: ${identity}\n${verified}${recruitedLine}`)
             .addFields([
                 { name: "<:soldier:1567962392921505963> Soldado", value: `<@${userId}>`, inline: true },
-                { name: "<:rank:1567997890356445373> Rango", value: `**${rankName}** ${code}`, inline: true },
+                { name: "<:rank:1567997890356445373> Rango", value: code ? `**${rankName}** ${code}` : `**${rankName}**`, inline: true },
                 { name: "<:division:1567999300116414494> División", value: divisionFieldValue, inline: true },
                 ...extraFields,
                 { name: "<:status:1565445915781763336> Estado actual", value: estadoServicio, inline: false },
