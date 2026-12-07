@@ -1,29 +1,37 @@
 "use strict";
 
 const RANK_HIERARCHY = [
-    { name: "General", code: "☆Gral☆", level: 90, keywords: ["general", "gral"] },
-    { name: "Coronel", code: "☆Col☆", level: 80, keywords: ["coronel", "col"] },
-    { name: "Mayor", code: "☆My☆", level: 70, keywords: ["mayor", "my"] },
-    { name: "Capitán", code: "☆Cap☆", level: 60, keywords: ["capitán", "capitan", "cap"] },
-    { name: "Teniente", code: "☆Tte☆", level: 50, keywords: ["teniente", "tte"] },
-    { name: "Sargento", code: "☆Sg☆", level: 40, keywords: ["sargento", "sgto", "sgt"] },
-    { name: "Cabo", code: "☆C☆", level: 30, keywords: ["cabo"] },
-    { name: "Soldado", code: "☆S☆", level: 20, keywords: ["soldado"] },
-    { name: "Recluta", code: "☆R☆", level: 10, keywords: ["recluta"] }
+    { name: "General", code: "☆Gral☆", level: 95, keywords: ["general de ejercito", "comandante general", "general", "gral"] },
+    { name: "Mayor General", code: "☆MG☆", level: 92, keywords: ["mayor general"] },
+    { name: "Brigadier General", code: "☆BG☆", level: 90, keywords: ["brigadier general"] },
+    { name: "Coronel", code: "☆Col☆", level: 85, keywords: ["coronel", "col"] },
+    { name: "Teniente Coronel", code: "☆TC☆", level: 82, keywords: ["teniente coronel", "tte coronel"] },
+    { name: "Mayor", code: "☆My☆", level: 80, keywords: ["mayor", "my"] },
+    { name: "Capitán", code: "☆Cap☆", level: 70, keywords: ["capitán", "capitan", "cap"] },
+    { name: "Teniente", code: "☆Tte☆", level: 65, keywords: ["teniente", "tte"] },
+    { name: "Subteniente", code: "☆ST☆", level: 60, keywords: ["subteniente", "sub teniente"] },
+    { name: "Sargento Mayor", code: "☆SM☆", level: 55, keywords: ["sargento mayor"] },
+    { name: "Sargento Primero", code: "☆SP☆", level: 52, keywords: ["sargento primero"] },
+    { name: "Sargento Viceprimero", code: "☆SV☆", level: 50, keywords: ["sargento viceprimero", "sargento vice primero"] },
+    { name: "Sargento Segundo", code: "☆SS☆", level: 48, keywords: ["sargento segundo"] },
+    { name: "Sargento", code: "☆Sg☆", level: 46, keywords: ["sargento", "sgto", "sgt"] },
+    { name: "Cabo Primero", code: "☆CB1☆", level: 42, keywords: ["cabo primero"] },
+    { name: "Cabo Segundo", code: "☆CB2☆", level: 40, keywords: ["cabo segundo"] },
+    { name: "Cabo Tercero", code: "☆CB3☆", level: 38, keywords: ["cabo tercero"] },
+    { name: "Cabo", code: "☆C☆", level: 35, keywords: ["cabo"] },
+    { name: "Dragoneante", code: "☆Dg☆", level: 25, keywords: ["dragoneante"] },
+    { name: "Soldado Profesional", code: "☆SLP☆", level: 23, keywords: ["soldado profesional"] },
+    { name: "Soldado", code: "☆S☆", level: 20, keywords: ["soldado regular", "soldado"] },
+    { name: "Soldado Cadete", code: "☆SC☆", level: 15, keywords: ["soldado cadete", "cadete"] },
+    { name: "Recluta", code: "☆R☆", level: 10, keywords: ["recluta", "aspirante"] }
 ];
 
-const RANK_CODES = {
-    Recluta: "☆R☆",
-    Soldado: "☆S☆",
-    Cabo: "☆C☆",
-    Sargento: "☆Sg☆",
-    Teniente: "☆Tte☆",
-    Capitán: "☆Cap☆",
-    Capitan: "☆Cap☆",
-    Mayor: "☆My☆",
-    Coronel: "☆Col☆",
-    General: "☆Gral☆"
-};
+const RANK_CODES = Object.fromEntries(
+    RANK_HIERARCHY.flatMap(r => {
+        const plain = r.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        return plain !== r.name ? [[r.name, r.code], [plain, r.code]] : [[r.name, r.code]];
+    })
+);
 
 const KNOWN_DIVISIONS = [
     { name: "Fuerzas Especiales", keywords: ["fuerzas especiales", "fuerza especial", "special forces", "ffee"] },
@@ -36,12 +44,21 @@ const KNOWN_DIVISIONS = [
     { name: "Infantería", keywords: ["infantería", "infanteria"] }
 ];
 
+const RANK_MATCHERS = RANK_HIERARCHY
+    .flatMap(item => item.keywords.map(kw => ({ item, kwNorm: normalizeText(kw) })))
+    .filter(entry => entry.kwNorm.length > 0)
+    .sort((a, b) => b.kwNorm.length - a.kwNorm.length || b.item.level - a.item.level);
+
 function normalizeText(text) {
     return String(text || "")
         .toLowerCase()
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .trim();
+}
+
+function escapeRegex(value) {
+    return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function rankCodeFor(rank, fallback = "☆R☆") {
@@ -52,60 +69,307 @@ function rankCodeFor(rank, fallback = "☆R☆") {
 }
 
 /**
- * Resuelve automáticamente el rango más alto de un miembro según sus roles de Discord.
+ * Determina si un nombre de rol corresponde a un separador visual en Discord
+ * (ej: «═══• CITEC •═══», «═══• DIVISIONES EJC •═══», <<<...>>>, /////.../////).
+ */
+function isSeparatorRole(roleName) {
+    const raw = String(roleName || "").trim();
+    if (!raw) return false;
+    return (
+        /[═━─—]{2,}/.test(raw) ||
+        (/«/.test(raw) && /»/.test(raw)) ||
+        /<<<.*>>>/.test(raw) ||
+        /\/{3,}|-{3,}|_{3,}/.test(raw)
+    );
+}
+
+/**
+ * Limpia decoraciones visuales (flechas, barras, estrellas y emojis de borde) para mostrar el nombre real del rol.
+ */
+function cleanRoleDisplayName(roleName) {
+    let cleaned = String(roleName || "").trim();
+    const edgeStrip = /^[\s\p{Extended_Pictographic}\uFE0F\u200D«»‹›<>═━─—•·*|~_\/\\\[\](){}☆★\-+=]+|[\s\p{Extended_Pictographic}\uFE0F\u200D«»‹›<>═━─—•·*|~_\/\\\[\](){}☆★\-+=]+$/gu;
+    let prev;
+    do {
+        prev = cleaned;
+        cleaned = cleaned.replace(edgeStrip, "").replace(/\s+/g, " ").trim();
+    } while (cleaned && cleaned !== prev);
+    return cleaned || String(roleName || "").trim();
+}
+
+function classifySectionKind(cleanNorm) {
+    if (!cleanNorm) return "OTHER";
+    if (/\b(division(es)?|unidades\s*(especiales|tacticas|ejc)?)\b/.test(cleanNorm)) return "DIVISIONS_MASTER";
+    if (/\b(cursos?|capacitacion(es)?|entrenamiento|especialidades)\b/.test(cleanNorm)) return "COURSES";
+    if (/\b(advertencias?|sancion(es)?|disciplina|multas?)\b/.test(cleanNorm)) return "SANCTIONS";
+    if (/\b(sub\s*oficiales|oficiales(\s+superiores|\s+generales|\s+subalternos)?|tropa|academia(\s+militar)?|alto\s*mando|rangos?|escalafon|cupula)\b/.test(cleanNorm)) {
+        return "RANKS";
+    }
+    if (/\b(medallas?|condecoraciones?|logros?|premios?|bots?|staff|admin(istracion)?|moderacion|soporte|pings?|notificaciones?|verificacion|estado|ausencias?|vetos?|ejercito\s*nacional)\b/.test(cleanNorm)) {
+        return "SYSTEM";
+    }
+    if (/\b(rrhh|recursos\s*humanos|asuntos\s*internos|estado\s*mayor|direccion\s*general|administrativo)\b/.test(cleanNorm)) {
+        return "AREA";
+    }
+    return "UNKNOWN";
+}
+
+function getSortedRoles(collectionOrMap) {
+    if (!collectionOrMap) return [];
+    const arr = Array.isArray(collectionOrMap)
+        ? collectionOrMap
+        : Array.from(collectionOrMap.values ? collectionOrMap.values() : []);
+    return arr
+        .filter(r => r && r.name && r.name !== "@everyone" && !r.managed)
+        .sort((a, b) => (Number(b.position || 0) - Number(a.position || 0)) || String(a.id).localeCompare(String(b.id)));
+}
+
+/**
+ * Parsea la jerarquía completa de roles del servidor en orden descendente de posición:
+ * separador -> división -> rango de división, además de cursos, áreas y rangos generales.
+ */
+function parseGuildRoleStructure(guild, fallbackMemberRoles = null) {
+    const guildRoles = guild?.roles?.cache?.size > 1
+        ? getSortedRoles(guild.roles.cache)
+        : getSortedRoles(fallbackMemberRoles);
+
+    const divisions = [];
+    const areas = [];
+    const courses = [];
+    const excludedFromMainRankIds = new Set();
+
+    let inDivisionsBlock = false;
+    let currentDivision = null;
+    let currentSection = null; // { kind, name, separatorRole, roles }
+
+    for (const role of guildRoles) {
+        if (guild && role.id === guild.id) continue;
+
+        const sep = isSeparatorRole(role.name);
+        const cleanName = cleanRoleDisplayName(role.name);
+        const cleanNorm = normalizeText(cleanName);
+
+        if (sep) {
+            const kind = classifySectionKind(cleanNorm);
+
+            if (kind === "DIVISIONS_MASTER") {
+                inDivisionsBlock = true;
+                currentDivision = null;
+                currentSection = { kind, name: cleanName, separatorRole: role, roles: [] };
+                excludedFromMainRankIds.add(role.id);
+                continue;
+            }
+
+            if (inDivisionsBlock) {
+                if (kind === "COURSES" || kind === "SANCTIONS" || kind === "RANKS" || kind === "SYSTEM" || kind === "AREA") {
+                    inDivisionsBlock = false;
+                    currentDivision = null;
+                } else {
+                    // Separador de una división dentro del bloque de Divisiones (ej: «═══• CITEC •═══»)
+                    currentDivision = {
+                        name: cleanName,
+                        separatorRole: role,
+                        rankRoles: []
+                    };
+                    divisions.push(currentDivision);
+                    excludedFromMainRankIds.add(role.id);
+                    continue;
+                }
+            }
+
+            currentSection = { kind, name: cleanName, separatorRole: role, roles: [] };
+            if (kind === "COURSES" || kind === "SANCTIONS" || kind === "SYSTEM" || kind === "AREA") {
+                excludedFromMainRankIds.add(role.id);
+                if (kind === "AREA") {
+                    areas.push({ name: cleanName, separatorRole: role, rankRoles: [] });
+                }
+            }
+            continue;
+        }
+
+        // Rol normal (no separador): ignorar roles base institucionales (ej: EJERCITO NACIONAL, Verificado) en secciones
+        const isBaseInstitutional = /\bejercito\s*nacional\b/.test(cleanNorm) || /^verificad[oa]s?$/.test(cleanNorm);
+        if (isBaseInstitutional) {
+            inDivisionsBlock = false;
+            currentDivision = null;
+            currentSection = { kind: "SYSTEM", name: cleanName, separatorRole: null, roles: [] };
+            excludedFromMainRankIds.add(role.id);
+            continue;
+        }
+
+        if (inDivisionsBlock) {
+            excludedFromMainRankIds.add(role.id);
+            if (currentDivision) {
+                currentDivision.rankRoles.push(role);
+            } else {
+                // Caso sin sub-separador: el rol directo debajo de DIVISIONES representa la división
+                divisions.push({
+                    name: cleanName,
+                    separatorRole: role,
+                    rankRoles: []
+                });
+            }
+            continue;
+        }
+
+        if (currentSection?.kind === "COURSES") {
+            excludedFromMainRankIds.add(role.id);
+            courses.push(role);
+        } else if (currentSection?.kind === "SANCTIONS" || currentSection?.kind === "SYSTEM") {
+            excludedFromMainRankIds.add(role.id);
+        } else if (currentSection?.kind === "AREA") {
+            excludedFromMainRankIds.add(role.id);
+            const lastArea = areas[areas.length - 1];
+            if (lastArea) lastArea.rankRoles.push(role);
+        }
+    }
+
+    return {
+        divisions,
+        areas,
+        courses,
+        excludedFromMainRankIds
+    };
+}
+
+/**
+ * Resuelve automáticamente el rango militar más alto de un miembro según sus roles de Discord.
  */
 function resolveMemberRank(member) {
     const fallback = { rank: "Recluta", code: "☆R☆", level: 10, role: null };
     if (!member || !member.roles?.cache) return fallback;
 
-    const roles = Array.from(member.roles.cache.values());
+    const memberRoles = getSortedRoles(member.roles.cache);
+    const structure = parseGuildRoleStructure(member.guild, member.roles.cache);
 
-    for (const item of RANK_HIERARCHY) {
-        for (const role of roles) {
-            const roleNameNorm = normalizeText(role.name);
-            const matches = item.keywords.some(kw => {
-                const kwNorm = normalizeText(kw);
-                const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kwNorm}([\\s_\\-\\[\\](){}|/]|$)`, "i");
-                return regex.test(roleNameNorm) || roleNameNorm === kwNorm;
-            });
+    const eligibleRoles = memberRoles.filter(r =>
+        !isSeparatorRole(r.name) && !structure.excludedFromMainRankIds.has(r.id)
+    );
+    const pool = eligibleRoles.length > 0
+        ? eligibleRoles
+        : memberRoles.filter(r => !isSeparatorRole(r.name));
 
-            if (matches) {
-                return {
-                    rank: item.name,
-                    code: item.code,
-                    level: item.level,
+    let bestMatch = null;
+    for (const role of pool) {
+        const roleNameNorm = normalizeText(cleanRoleDisplayName(role.name));
+        for (const entry of RANK_MATCHERS) {
+            const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${escapeRegex(entry.kwNorm)}([\\s_\\-\\[\\](){}|/]|$)`, "i");
+            if (regex.test(roleNameNorm) || roleNameNorm === entry.kwNorm) {
+                const candidate = {
+                    rank: entry.item.name,
+                    code: entry.item.code,
+                    level: entry.item.level,
                     role
                 };
+                if (
+                    !bestMatch ||
+                    candidate.level > bestMatch.level ||
+                    (candidate.level === bestMatch.level && Number(role.position || 0) > Number(bestMatch.role?.position || 0))
+                ) {
+                    bestMatch = candidate;
+                }
+                break; // Ya coincidió la palabra clave más específica para este rol
             }
         }
     }
 
-    return fallback;
+    return bestMatch || fallback;
 }
 
 /**
- * Resuelve la división táctica de un miembro según sus roles de Discord.
+ * Resuelve detalladamente la(s) división(es), rango de división, áreas y cursos del miembro
+ * respetando el orden jerárquico de Discord: separador -> división -> rango de división.
  */
-function resolveMemberDivision(member, fallback = "Infantería") {
-    if (!member || !member.roles?.cache) return fallback;
-    const roles = Array.from(member.roles.cache.values());
+function resolveMemberDivisionDetails(member, fallback = "Sin división") {
+    const empty = {
+        division: fallback,
+        divisionRank: null,
+        divisions: [],
+        areas: [],
+        courses: [],
+        matched: false
+    };
+    if (!member || !member.roles?.cache) return empty;
 
-    for (const div of KNOWN_DIVISIONS) {
-        for (const role of roles) {
-            const roleNameNorm = normalizeText(role.name);
-            const matches = div.keywords.some(kw => {
-                const kwNorm = normalizeText(kw);
-                const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${kwNorm}([\\s_\\-\\[\\](){}|/]|$)`, "i");
-                return regex.test(roleNameNorm) || (kwNorm.length >= 4 && roleNameNorm.includes(kwNorm));
+    const memberRoleIds = new Set(Array.from(member.roles.cache.keys()));
+    const structure = parseGuildRoleStructure(member.guild, member.roles.cache);
+
+    // 1. Divisiones detectadas por jerarquía real bajo «DIVISIONES»
+    const matchedDivisions = [];
+    for (const div of structure.divisions) {
+        const matchedRanks = div.rankRoles.filter(r => memberRoleIds.has(r.id));
+        const hasDivRole = div.separatorRole ? memberRoleIds.has(div.separatorRole.id) : false;
+
+        if (matchedRanks.length > 0 || hasDivRole) {
+            const topRank = matchedRanks[0] ? cleanRoleDisplayName(matchedRanks[0].name) : null;
+            matchedDivisions.push({
+                name: div.name,
+                rank: topRank,
+                allRanks: matchedRanks.map(r => cleanRoleDisplayName(r.name)),
+                separatorRole: div.separatorRole
             });
+        }
+    }
 
-            if (matches) {
-                return div.name;
+    // 2. Respaldo con divisiones conocidas si no hay bloque «DIVISIONES» en el servidor/mock
+    if (matchedDivisions.length === 0) {
+        const roles = getSortedRoles(member.roles.cache).filter(r => !structure.excludedFromMainRankIds.has(r.id) || structure.divisions.length === 0);
+        for (const div of KNOWN_DIVISIONS) {
+            const foundRole = roles.find(role => {
+                const roleNameNorm = normalizeText(cleanRoleDisplayName(role.name));
+                return div.keywords.some(kw => {
+                    const kwNorm = normalizeText(kw);
+                    const regex = new RegExp(`(^|[\\s_\\-\\[\\](){}|/])${escapeRegex(kwNorm)}([\\s_\\-\\[\\](){}|/]|$)`, "i");
+                    return regex.test(roleNameNorm) || (kwNorm.length >= 4 && roleNameNorm.includes(kwNorm));
+                });
+            });
+            if (foundRole) {
+                matchedDivisions.push({
+                    name: div.name,
+                    rank: isSeparatorRole(foundRole.name) ? null : cleanRoleDisplayName(foundRole.name),
+                    allRanks: [],
+                    separatorRole: foundRole
+                });
+                break;
             }
         }
     }
 
-    return fallback;
+    // 3. Áreas administrativas (ej: RRHH -> Supervisor | RRHH)
+    const matchedAreas = [];
+    for (const area of structure.areas) {
+        const matchedRanks = area.rankRoles.filter(r => memberRoleIds.has(r.id));
+        const hasAreaRole = area.separatorRole ? memberRoleIds.has(area.separatorRole.id) : false;
+        if (matchedRanks.length > 0 || hasAreaRole) {
+            matchedAreas.push({
+                name: area.name,
+                rank: matchedRanks[0] ? cleanRoleDisplayName(matchedRanks[0].name) : null,
+                allRanks: matchedRanks.map(r => cleanRoleDisplayName(r.name))
+            });
+        }
+    }
+
+    // 4. Cursos completados bajo separador CURSOS
+    const matchedCourses = structure.courses
+        .filter(r => memberRoleIds.has(r.id))
+        .map(r => cleanRoleDisplayName(r.name));
+
+    const primary = matchedDivisions[0] || null;
+    return {
+        division: primary ? primary.name : fallback,
+        divisionRank: primary ? primary.rank : null,
+        divisions: matchedDivisions,
+        areas: matchedAreas,
+        courses: matchedCourses,
+        matched: Boolean(primary)
+    };
+}
+
+/**
+ * Resuelve el nombre de la división táctica de un miembro según sus roles de Discord.
+ */
+function resolveMemberDivision(member, fallback = "Sin división") {
+    return resolveMemberDivisionDetails(member, fallback).division;
 }
 
 function buildNickname(plate, displayName, rankCode) {
@@ -124,7 +388,11 @@ module.exports = {
     RANK_CODES,
     KNOWN_DIVISIONS,
     rankCodeFor,
+    isSeparatorRole,
+    cleanRoleDisplayName,
+    parseGuildRoleStructure,
     resolveMemberRank,
+    resolveMemberDivisionDetails,
     resolveMemberDivision,
     buildNickname
 };

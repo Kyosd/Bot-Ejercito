@@ -4,7 +4,7 @@
 const { SlashCommandBuilder, EmbedBuilder } = require("discord.js");
 const coreConfig = require("../../../core/config");
 const { getWeekStart } = require("../../../core/week");
-const { resolveMemberRank, resolveMemberDivision, rankCodeFor } = require("../../../core/identity");
+const { resolveMemberRank, resolveMemberDivisionDetails, rankCodeFor } = require("../../../core/identity");
 
 function hm(minutes) {
     const n = Math.max(0, Number(minutes) || 0);
@@ -27,18 +27,22 @@ module.exports = {
         const userId = targetUser.id;
         const db = bot.db;
 
-        // Obtener GuildMember para resolver roles de Discord en tiempo real
+        // Obtener GuildMember y asegurar roles del servidor cargados para resolver rango y división con precisión
+        if (interaction.guild?.roles?.cache?.size <= 1) {
+            await interaction.guild.roles.fetch().catch(() => null);
+        }
         const member = interaction.guild?.members.cache.get(userId)
             || await interaction.guild?.members.fetch(userId).catch(() => null);
 
         const resolvedRank = member ? resolveMemberRank(member) : null;
-        const resolvedDivision = member ? resolveMemberDivision(member, "Infantería") : null;
+        const divDetails = member ? resolveMemberDivisionDetails(member, "Sin división") : null;
+        const resolvedDivision = divDetails ? divDetails.division : null;
 
         let profile = await db.get("SELECT * FROM soldier_profiles WHERE user_id = ?", [userId]);
         if (!profile) {
             const initRank = resolvedRank?.rank || "Recluta";
             const initCode = resolvedRank?.code || "☆R☆";
-            const initDiv = resolvedDivision || "Infantería";
+            const initDiv = resolvedDivision || "Sin división";
             await db.run(
                 "INSERT INTO soldier_profiles (user_id, rank, division, joined_at, medals, rank_code) VALUES (?, ?, ?, ?, '[]', ?)",
                 [userId, initRank, initDiv, Date.now(), initCode]
@@ -143,7 +147,33 @@ module.exports = {
 
         const code = resolvedRank?.code || profile.rank_code || rankCodeFor(profile.rank);
         const rankName = resolvedRank?.rank || profile.rank || "Recluta";
-        const divisionName = resolvedDivision || profile.division || "Infantería";
+        const divisionName = resolvedDivision || profile.division || "Sin división";
+
+        let divisionFieldValue = `**${divisionName}**`;
+        if (divDetails?.divisions?.length > 1) {
+            divisionFieldValue = divDetails.divisions
+                .map(d => (d.rank ? `• **${d.name}** (\`${d.rank}\`)` : `• **${d.name}**`))
+                .join("\n")
+                .slice(0, 1024);
+        } else if (divDetails?.divisionRank) {
+            divisionFieldValue = `**${divisionName}**\n└ *Cargo:* \`${divDetails.divisionRank}\``.slice(0, 1024);
+        }
+
+        const extraFields = [];
+        if (divDetails?.areas?.length > 0) {
+            const areasText = divDetails.areas
+                .map(a => (a.rank ? `• **${a.name}:** \`${a.rank}\`` : `• **${a.name}**`))
+                .join("\n")
+                .slice(0, 1024);
+            extraFields.push({ name: "🏛️ Áreas / Dependencias", value: areasText, inline: true });
+        }
+        if (divDetails?.courses?.length > 0) {
+            const coursesText = divDetails.courses
+                .map(c => `• ${c}`)
+                .join("\n")
+                .slice(0, 1024);
+            extraFields.push({ name: "🎓 Cursos", value: coursesText, inline: true });
+        }
 
         const identity = profile.plate
             ? `\`[${profile.plate}] ${profile.display_name || targetUser.username} ${code}\``
@@ -168,13 +198,14 @@ module.exports = {
             .addFields([
                 { name: "<:soldier:1567962392921505963> Soldado", value: `<@${userId}>`, inline: true },
                 { name: "<:rank:1567997890356445373> Rango", value: `**${rankName}** ${code}`, inline: true },
-                { name: "<:division:1567999300116414494> División", value: `**${divisionName}**`, inline: true },
+                { name: "<:division:1567999300116414494> División", value: divisionFieldValue, inline: true },
+                ...extraFields,
                 { name: "<:status:1565445915781763336> Estado actual", value: estadoServicio, inline: false },
                 { name: "<a:clock:1563960095950245888> Servicio", value: `• **Semana:** \`${hm(weeklyMinutes)}\`\n• **Histórico:** \`${hm(totalMinutes)}\``, inline: true },
-                { name: "<:discipline:1568001868964167781> Disciplina", value: disciplinario, inline: true },
-                { name: "<a:arrest:1565823848610406523> Arrestos", value: arrestLine, inline: true },
+                { name: "<:discipline:1568001868964167781> Disciplina", value: String(disciplinario).slice(0, 1024), inline: true },
+                { name: "<a:arrest:1565823848610406523> Arrestos", value: arrestLine.slice(0, 1024), inline: true },
                 { name: "<:supplies:1568241632489508945> Abastecimiento", value: `• **Semana:** \`${Number(suppliesWeek?.n || 0)}\`\n• **Total:** \`${Number(suppliesTotal?.n || 0)}\``, inline: true },
-                { name: "<:stars:1568242028213706752> Condecoraciones", value: medalsList, inline: false }
+                { name: "<:stars:1568242028213706752> Condecoraciones", value: String(medalsList).slice(0, 1024), inline: false }
             ])
             .setFooter({ text: "Comando General • Sistema Táctico de Personal" })
             .setTimestamp();

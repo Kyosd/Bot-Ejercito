@@ -7,7 +7,7 @@ const {
     RANK_HIERARCHY,
     KNOWN_DIVISIONS,
     resolveMemberRank,
-    resolveMemberDivision,
+    resolveMemberDivisionDetails,
     rankCodeFor
 } = require("../../core/identity");
 
@@ -322,7 +322,8 @@ module.exports = {
         let list = roleMembers.map(member => {
             const p = profileMap.get(member.id);
             const resolvedRank = resolveMemberRank(member);
-            const resolvedDiv = resolveMemberDivision(member, p?.division || "Infantería");
+            const divDetails = resolveMemberDivisionDetails(member, "Sin división");
+            const resolvedDiv = divDetails.division;
             const rankName = resolvedRank.rank || p?.rank || "Recluta";
             const rankCode = resolvedRank.code || p?.rank_code || rankCodeFor(rankName);
 
@@ -340,6 +341,7 @@ module.exports = {
                 displayName: p?.display_name || member.displayName || member.user.username,
                 plate: p?.plate || null,
                 division: resolvedDiv,
+                divisionRank: divDetails.divisionRank,
                 rank: rankName,
                 rankLevel: resolvedRank.level || 10,
                 rankCode,
@@ -378,6 +380,9 @@ module.exports = {
      * Obtiene la ficha completa de un usuario (incluso si ya fue dado de baja).
      */
     async getMemberSnapshot(bot, guild, userId) {
+        if (guild?.roles?.cache?.size <= 1) {
+            await guild.roles.fetch().catch(() => null);
+        }
         const user = await bot.client.users.fetch(userId).catch(() => null);
         const member = guild
             ? (guild.members.cache.get(userId) || await guild.members.fetch(userId).catch(() => null))
@@ -387,7 +392,7 @@ module.exports = {
         const activeVeto = await this.getActiveVeto(bot, userId);
         const mainRole = guild ? await resolveInstitutionalRole(guild) : null;
         const resolvedRank = member ? resolveMemberRank(member) : null;
-        const resolvedDiv = member ? resolveMemberDivision(member, profile?.division || "Infantería") : null;
+        const divDetails = member ? resolveMemberDivisionDetails(member, "Sin división") : null;
         const hasInstitutionalRole = Boolean(
             member && (
                 (mainRole && member.roles.cache.has(mainRole.id)) ||
@@ -397,7 +402,7 @@ module.exports = {
 
         const rank = resolvedRank?.rank || profile?.rank || "Recluta";
         const rankCode = resolvedRank?.code || profile?.rank_code || rankCodeFor(rank);
-        const division = resolvedDiv || profile?.division || "Infantería";
+        const division = divDetails ? divDetails.division : (profile?.division || "Sin división");
 
         return {
             userId,
@@ -410,6 +415,7 @@ module.exports = {
             rank,
             rankCode,
             division,
+            divisionRank: divDetails?.divisionRank || null,
             joinedAt: profile?.joined_at || member?.joinedTimestamp || null,
             institutionalStatus: profile?.institutional_status || (hasInstitutionalRole ? "ACTIVE" : "INACTIVE"),
             warnings: Number(warnRow?.warnings || 0),

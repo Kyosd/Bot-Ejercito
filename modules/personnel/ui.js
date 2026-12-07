@@ -46,7 +46,7 @@ module.exports = {
                     const plateStr = m.plate ? `\`[${m.plate}]\`` : "`Sin placa`";
                     return (
                         `**${num}.** <@${m.userId}> — **${m.displayName}** ${plateStr}\n` +
-                        `└ **Rango:** ${m.rank} ${m.rankCode} | **División:** ${m.division} | **Ingreso:** ${formatDateShort(m.joinedAt)} | **Estado:** \`${m.status}\``
+                        `└ **Rango:** ${m.rank} ${m.rankCode} | **División:** ${m.divisionRank ? `${m.division} (${m.divisionRank})` : m.division} | **Ingreso:** ${formatDateShort(m.joinedAt)} | **Estado:** \`${m.status}\``
                     );
                 }).join("\n\n") : "*No se encontraron integrantes con los criterios actuales.*"}`
             )
@@ -72,13 +72,24 @@ module.exports = {
             components.push(new ActionRowBuilder().addComponents(memberSelect));
         }
 
-        // Row 2: Filtrar por división
+        // Row 2: Filtrar por división (incluyendo divisiones dinámicas del servidor)
+        const seenDivs = new Set();
+        const dynamicDivNames = [];
+        for (const name of [
+            ...members.map(m => m.division).filter(Boolean),
+            ...KNOWN_DIVISIONS.map(d => d.name)
+        ]) {
+            if (!seenDivs.has(name)) {
+                seenDivs.add(name);
+                dynamicDivNames.push(name);
+            }
+        }
         const divOptions = [
             { label: "Todas las divisiones", value: "ALL", default: !state.division || state.division === "ALL" },
-            ...KNOWN_DIVISIONS.map(d => ({
-                label: d.name,
-                value: d.name,
-                default: state.division === d.name
+            ...dynamicDivNames.map(name => ({
+                label: name.slice(0, 100),
+                value: name.slice(0, 100),
+                default: state.division === name
             }))
         ].slice(0, 25);
 
@@ -157,7 +168,7 @@ module.exports = {
                 `**Nombre IC:** \`${snapshot.displayName}\`\n` +
                 `**Identificador:** ${snapshot.plate ? `\`[${snapshot.plate}] ${snapshot.displayName} ${snapshot.rankCode}\`` : "`Sin placa`"}\n` +
                 `**Rango:** **${snapshot.rank}** ${snapshot.rankCode}\n` +
-                `**División:** **${snapshot.division}**\n` +
+                `**División:** **${snapshot.division}**${snapshot.divisionRank ? ` (\`${snapshot.divisionRank}\`)` : ""}\n` +
                 `**Fecha de ingreso:** ${formatDateShort(snapshot.joinedAt)}\n` +
                 `**Estado institucional:** \`${snapshot.institutionalStatus}\`\n` +
                 `**Advertencias activas:** \`${snapshot.warnings}/4\`\n` +

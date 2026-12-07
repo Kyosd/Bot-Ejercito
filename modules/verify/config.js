@@ -16,7 +16,7 @@ module.exports = {
     verifiedRoleIds: splitIds(process.env.VERIFIED_ROLE_IDS),
     unverifiedRoleIds: splitIds(process.env.UNVERIFIED_ROLE_IDS),
     defaultRank: process.env.DEFAULT_VERIFY_RANK || "Recluta",
-    defaultDivision: process.env.DEFAULT_VERIFY_DIVISION || "Infantería",
+    defaultDivision: process.env.DEFAULT_VERIFY_DIVISION || "Sin división",
     colors: {
         embed: coreConfig.colors.embed,
         gold: coreConfig.colors.militaryGold,
