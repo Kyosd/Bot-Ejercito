@@ -2,6 +2,30 @@
 "use strict";
 
 module.exports = {
+    async cleanupInactiveUsersAbsences(bot) {
+        const db = bot?.db;
+        if (!db) return 0;
+
+        const now = Date.now();
+        try {
+            const res = await db.run(
+                `
+                UPDATE absences
+                SET status = 'ENDED', ended_at = ?
+                WHERE status = 'ACTIVE'
+                  AND (
+                      user_id IN (SELECT user_id FROM soldier_profiles WHERE institutional_status IN ('BAJA', 'INACTIVO'))
+                      OR user_id IN (SELECT user_id FROM institutional_vetoes WHERE status = 'ACTIVE')
+                  )
+                `,
+                [now]
+            );
+            return Number(res?.changes || res?.rowCount || 0);
+        } catch (_) {
+            return 0;
+        }
+    },
+
     async isAbsent(bot, userId) {
         if (!userId) return null;
         const db = bot.db;
@@ -13,6 +37,7 @@ module.exports = {
 
     async getActiveAbsences(bot) {
         const db = bot.db;
+        await this.cleanupInactiveUsersAbsences(bot);
         return db.all(
             "SELECT * FROM absences WHERE status = 'ACTIVE' ORDER BY start_date DESC"
         ).catch(() => []);

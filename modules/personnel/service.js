@@ -6,6 +6,10 @@ const coreConfig = require("../../core/config");
 const {
     RANK_HIERARCHY,
     KNOWN_DIVISIONS,
+    isSeparatorRole,
+    cleanRoleDisplayName,
+    classifySectionKind,
+    parseGuildRoleStructure,
     resolveMemberRank,
     resolveMemberDivisionDetails,
     rankCodeFor
@@ -83,14 +87,66 @@ async function collectInstitutionalRolesToRemove(guild, member, bot = null) {
         process.env.ROLE_WARNING_3_ID
     ].filter(Boolean));
 
+    // Identificar jerarquía completa del servidor (divisiones, rangos de división, áreas, cursos, medallas)
+    // excluyendo facciones aliadas externas como Policía Nacional.
+    const structure = parseGuildRoleStructure(guild, member.roles.cache);
+    const externalFactionIds = new Set();
+    for (const ext of (structure.externalFactions || [])) {
+        if (ext.separatorRole?.id) externalFactionIds.add(ext.separatorRole.id);
+        for (const r of (ext.roles || [])) {
+            if (r?.id) externalFactionIds.add(r.id);
+        }
+    }
+
+    const militaryStructureIds = new Set();
+    for (const div of (structure.divisions || [])) {
+        if (div.separatorRole?.id) militaryStructureIds.add(div.separatorRole.id);
+        for (const r of (div.rankRoles || [])) {
+            if (r?.id) militaryStructureIds.add(r.id);
+        }
+    }
+    for (const area of (structure.areas || [])) {
+        if (area.separatorRole?.id) militaryStructureIds.add(area.separatorRole.id);
+        for (const r of (area.rankRoles || [])) {
+            if (r?.id) militaryStructureIds.add(r.id);
+        }
+    }
+    for (const r of [...(structure.courses || []), ...(structure.medals || [])]) {
+        if (r?.id) militaryStructureIds.add(r.id);
+    }
+
+    const removableSeparatorKinds = new Set([
+        "RANKS",
+        "DIVISIONS_MASTER",
+        "AREA",
+        "COURSES",
+        "MEDALS",
+        "SANCTIONS"
+    ]);
+
     const rankKeywords = RANK_HIERARCHY.flatMap(r => r.keywords.map(k => normalizeText(k)));
     const divKeywords = KNOWN_DIVISIONS.flatMap(d => d.keywords.map(k => normalizeText(k)));
 
     const toRemove = [];
     for (const role of member.roles.cache.values()) {
         if (role.id === guild.id || role.managed) continue;
+        if (externalFactionIds.has(role.id)) continue;
 
-        if (configuredIds.has(role.id)) {
+        if (configuredIds.has(role.id) || militaryStructureIds.has(role.id)) {
+            toRemove.push(role);
+            continue;
+        }
+
+        const cleanNorm = normalizeText(cleanRoleDisplayName(role.name));
+        if (isSeparatorRole(role.name)) {
+            const sepKind = classifySectionKind(cleanNorm);
+            if (removableSeparatorKinds.has(sepKind)) {
+                toRemove.push(role);
+            }
+            continue;
+        }
+
+        if (/\bejercito\s*nacional\b/.test(cleanNorm) || /^verificad[oa]s?$/.test(cleanNorm)) {
             toRemove.push(role);
             continue;
         }
@@ -111,6 +167,294 @@ async function collectInstitutionalRolesToRemove(guild, member, bot = null) {
     }
 
     return toRemove;
+}
+
+/**
+ * Cierra y retira al usuario de todos los sistemas operativos activos dentro de una transacción SQL.
+ */
+async function purgeUserFromOperationalSystemsTx(tx, { targetUserId, actorId, actorTag, reason, now }) {
+    const cleanReason = String(reason || "Baja institucional").slice(0, 300);
+
+    // 1. Servicio de horas activo -> cerrar turno y guardarlo en historial
+    let dutyClosed = 0;
+    const active = await tx.get("SELECT * FROM hours_active WHERE user_id = ?", [targetUserId]).catch(() => null);
+    if (active) {
+        let totalPaused = Number(active.total_paused || 0);
+        if (active.paused_at) {
+            totalPaused += Math.max(0, now - Number(active.paused_at));
+        }
+        const minutes = Math.max(1, Math.floor((now - Number(active.start) - totalPaused) / 60000));
+        await tx.run(
+            'INSERT INTO hours_sessions (user_id, start, "end", duration) VALUES (?, ?, ?, ?)',
+            [targetUserId, active.start, now, minutes]
+        );
+        await tx.run("DELETE FROM hours_active WHERE user_id = ?", [targetUserId]);
+        dutyClosed = 1;
+    }
+
+    // 2. Ausencias activas -> finalizarlas para que no sigan contando en el panel
+    const absRes = await tx.run(
+        "UPDATE absences SET status = 'ENDED', ended_at = ? WHERE user_id = ? AND status = 'ACTIVE'",
+        [now, targetUserId]
+    ).catch(() => ({ changes: 0 }));
+    const absencesClosed = Number(absRes?.changes || absRes?.rowCount || 0);
+
+    // 3. Solicitudes de verificación pendientes
+    const pendingVerifications = await tx.all(
+        "SELECT * FROM verification_requests WHERE user_id = ? AND status = 'PENDING'",
+        [targetUserId]
+    ).catch(() => []);
+    if (pendingVerifications.length > 0) {
+        await tx.run(
+            `
+            UPDATE verification_requests
+            SET status = 'DENIED', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?
+            WHERE user_id = ? AND status = 'PENDING'
+            `,
+            [actorId, now, `Cancelada por baja institucional: ${cleanReason}`, targetUserId]
+        );
+    }
+
+    // 4. Solicitudes de ascenso pendientes
+    const pendingPromotions = await tx.all(
+        "SELECT * FROM promotion_requests WHERE user_id = ? AND status = 'PENDIENTE'",
+        [targetUserId]
+    ).catch(() => []);
+    if (pendingPromotions.length > 0) {
+        await tx.run(
+            `
+            UPDATE promotion_requests
+            SET status = 'RECHAZADO',
+                rejection_reason = ?,
+                reviewed_by = ?,
+                reviewed_by_tag = ?,
+                reviewed_at = ?,
+                updated_at = ?
+            WHERE user_id = ? AND status = 'PENDIENTE'
+            `,
+            [`Cancelada por baja institucional: ${cleanReason}`, actorId, actorTag, now, now, targetUserId]
+        );
+    }
+
+    // 5. Procesos de reclutamiento, entregas de fase y citas abiertas
+    const activeProcesses = await tx.all(
+        `
+        SELECT * FROM recruitment_processes
+        WHERE applicant_id = ? AND status NOT IN ('APROBADO', 'RECHAZADO', 'CANCELADO')
+        `,
+        [targetUserId]
+    ).catch(() => []);
+    if (activeProcesses.length > 0) {
+        await tx.run(
+            `
+            UPDATE recruitment_processes
+            SET status = 'CANCELADO', closed_at = ?, closed_by = ?, close_reason = ?, updated_at = ?
+            WHERE applicant_id = ? AND status NOT IN ('APROBADO', 'RECHAZADO', 'CANCELADO')
+            `,
+            [now, actorId, `Baja institucional: ${cleanReason}`, now, targetUserId]
+        );
+    }
+
+    const activeSubmissions = await tx.all(
+        `
+        SELECT * FROM recruitment_phase_submissions
+        WHERE applicant_id = ? AND status IN ('PENDIENTE_ASIGNACION', 'CITA_ASIGNADA')
+        `,
+        [targetUserId]
+    ).catch(() => []);
+    if (activeSubmissions.length > 0) {
+        await tx.run(
+            `
+            UPDATE recruitment_phase_submissions
+            SET status = 'CANCELADO'
+            WHERE applicant_id = ? AND status IN ('PENDIENTE_ASIGNACION', 'CITA_ASIGNADA')
+            `,
+            [targetUserId]
+        );
+    }
+
+    await tx.run(
+        `
+        UPDATE recruitment_appointments
+        SET status = 'CANCELADO', updated_at = ?
+        WHERE applicant_id = ? AND status IN ('CITA_ASIGNADA', 'APLAZADA')
+        `,
+        [now, targetUserId]
+    ).catch(() => null);
+
+    // 6. Hilos personales de abastecimiento activos -> marcar INACTIVE
+    const activeSupplyThreads = await tx.all(
+        "SELECT * FROM supply_threads WHERE user_id = ? AND status = 'ACTIVE'",
+        [targetUserId]
+    ).catch(() => []);
+    if (activeSupplyThreads.length > 0) {
+        await tx.run(
+            "UPDATE supply_threads SET status = 'INACTIVE', updated_at = ? WHERE user_id = ? AND status = 'ACTIVE'",
+            [now, targetUserId]
+        );
+    }
+
+    // 7. Permisos individuales concedidos al usuario
+    const permRes = await tx.run(
+        "DELETE FROM user_command_permissions WHERE user_id = ?",
+        [targetUserId]
+    ).catch(() => ({ changes: 0 }));
+    const permissionsRevoked = Number(permRes?.changes || permRes?.rowCount || 0);
+
+    return {
+        dutyClosed,
+        absencesClosed,
+        verificationsClosed: pendingVerifications.length,
+        promotionsClosed: pendingPromotions.length,
+        recruitmentsClosed: activeProcesses.length,
+        appointmentsClosed: activeSubmissions.length,
+        supplyThreadsClosed: activeSupplyThreads.length,
+        permissionsRevoked,
+        canceledVerifications: pendingVerifications,
+        canceledPromotions: pendingPromotions,
+        canceledProcesses: activeProcesses,
+        canceledSubmissions: activeSubmissions,
+        supplyThreads: activeSupplyThreads
+    };
+}
+
+/**
+ * Sincroniza paneles en vivo, tarjetas de Discord, hilos y caché de permisos tras purgar los sistemas.
+ */
+async function syncExternalSystemsAfterPurge(bot, guild, { targetUserId, actorId, actorTag, reason, cleaned }) {
+    const cleanReason = String(reason || "Baja institucional").slice(0, 400);
+
+    // 1. Paneles en vivo de horas y ausencias
+    try {
+        await bot.modules?.hours?.livePanel?.update(bot);
+    } catch (_) {}
+
+    try {
+        await bot.modules?.absences?.ui?.update(bot);
+    } catch (_) {}
+
+    // 2. Caché de permisos si se revocaron permisos individuales
+    if (cleaned.permissionsRevoked > 0) {
+        try {
+            const pm = bot.permissionManager || require("../../core/permissions").permissionManager;
+            await pm?.reloadCache?.();
+        } catch (_) {}
+    }
+
+    // 3. Actualizar tarjetas pendientes de verificación en Discord
+    for (const req of (cleaned.canceledVerifications || [])) {
+        try {
+            const ch = bot.client?.channels?.cache?.get?.(req.channel_id)
+                || await bot.client?.channels?.fetch?.(req.channel_id).catch(() => null);
+            if (!ch?.isTextBased?.()) continue;
+            const msg = await ch.messages.fetch(req.message_id).catch(() => null);
+            if (!msg) continue;
+
+            const updatedEmbed = EmbedBuilder.from(msg.embeds?.[0] || new EmbedBuilder())
+                .setColor(coreConfig.colors.danger)
+                .setTitle("<:forbidden:1568246186702274733> Solicitud cancelada por baja institucional")
+                .addFields(
+                    { name: "Procesado por", value: `<@${actorId}>`, inline: true },
+                    { name: "Motivo", value: cleanReason, inline: false }
+                );
+
+            await msg.edit({
+                content: `<:forbidden:1568246186702274733> Solicitud cancelada automáticamente por baja institucional.`,
+                embeds: [updatedEmbed],
+                components: []
+            }).catch(() => null);
+        } catch (_) {}
+    }
+
+    // 4. Actualizar despachos de ascensos pendientes en Discord
+    if ((cleaned.canceledPromotions || []).length > 0) {
+        let embedsModule = null;
+        try { embedsModule = require("../promotions/embeds"); } catch (_) {}
+
+        for (const req of cleaned.canceledPromotions) {
+            if (!req.dispatch_channel_id || !req.dispatch_message_id) continue;
+            try {
+                const ch = guild?.channels?.cache?.get?.(req.dispatch_channel_id)
+                    || bot.client?.channels?.cache?.get?.(req.dispatch_channel_id)
+                    || await bot.client?.channels?.fetch?.(req.dispatch_channel_id).catch(() => null);
+                if (!ch?.isTextBased?.()) continue;
+                const msg = await ch.messages.fetch(req.dispatch_message_id).catch(() => null);
+                if (!msg) continue;
+
+                const updatedReq = {
+                    ...req,
+                    status: "RECHAZADO",
+                    rejection_reason: `Cancelada por baja institucional: ${cleanReason}`,
+                    reviewed_by: actorId,
+                    reviewed_by_tag: actorTag
+                };
+                if (embedsModule?.buildDispatchEmbed) {
+                    const { embed, components } = embedsModule.buildDispatchEmbed(updatedReq, null, {
+                        action: "RECHAZADO",
+                        reviewer: { id: actorId, user: { tag: actorTag } },
+                        reason: updatedReq.rejection_reason
+                    });
+                    await msg.edit({ embeds: [embed], components }).catch(() => null);
+                } else {
+                    await msg.edit({ components: [] }).catch(() => null);
+                }
+            } catch (_) {}
+        }
+    }
+
+    // 5. Actualizar citas y tickets de reclutamiento cancelados
+    if ((cleaned.canceledSubmissions || []).length > 0) {
+        try {
+            const appointmentService = require("../recruitment/services/appointmentService");
+            for (const sub of cleaned.canceledSubmissions) {
+                await appointmentService.refreshAppointmentMessage(bot, sub.id).catch(() => null);
+            }
+        } catch (_) {}
+    }
+
+    for (const proc of (cleaned.canceledProcesses || [])) {
+        try {
+            const ch = bot.client?.channels?.cache?.get?.(proc.channel_id)
+                || await bot.client?.channels?.fetch?.(proc.channel_id).catch(() => null);
+            if (ch?.isTextBased?.()) {
+                await ch.send({
+                    content: `⛔ **Proceso de reclutamiento cancelado automáticamente** por baja institucional de <@${targetUserId}> (**Motivo:** ${cleanReason}).`
+                }).catch(() => null);
+            }
+        } catch (_) {}
+    }
+
+    // 6. Retirar acceso y archivar hilo/canal personal de abastecimientos sin borrar su historial
+    for (const st of (cleaned.supplyThreads || [])) {
+        if (!st?.thread_id) continue;
+        try {
+            const target = guild?.channels?.cache?.get?.(st.thread_id)
+                || bot.client?.channels?.cache?.get?.(st.thread_id)
+                || await bot.client?.channels?.fetch?.(st.thread_id).catch(() => null);
+            if (!target) continue;
+
+            if (target.isThread?.()) {
+                await target.members?.remove?.(targetUserId).catch(() => null);
+                await target.setLocked?.(true, `Baja institucional de ${targetUserId}`).catch(() => null);
+                await target.setArchived?.(true, `Baja institucional de ${targetUserId}`).catch(() => null);
+            } else if (target.permissionOverwrites?.edit) {
+                await target.permissionOverwrites.edit(targetUserId, { ViewChannel: false }).catch(() => null);
+            }
+        } catch (_) {}
+    }
+}
+
+function formatCleanedSystemsSummary(cleaned = {}, removedRolesCount = 0) {
+    const parts = [];
+    if (cleaned.dutyClosed) parts.push(`Turno activo cerrado (${cleaned.dutyClosed})`);
+    if (cleaned.absencesClosed) parts.push(`Ausencias finalizadas (${cleaned.absencesClosed})`);
+    if (cleaned.verificationsClosed) parts.push(`Verificaciones canceladas (${cleaned.verificationsClosed})`);
+    if (cleaned.promotionsClosed) parts.push(`Ascensos cancelados (${cleaned.promotionsClosed})`);
+    if (cleaned.recruitmentsClosed) parts.push(`Reclutamientos cancelados (${cleaned.recruitmentsClosed})`);
+    if (cleaned.supplyThreadsClosed) parts.push(`Hilos de abastecimiento cerrados (${cleaned.supplyThreadsClosed})`);
+    if (cleaned.permissionsRevoked) parts.push(`Permisos individuales revocados (${cleaned.permissionsRevoked})`);
+    if (removedRolesCount > 0) parts.push(`Roles retirados (${removedRolesCount})`);
+    return parts.length > 0 ? parts.join(" • ") : "Bloqueo operativo aplicado (sin registros activos pendientes)";
 }
 
 function getAuditLogChannelId() {
@@ -503,20 +847,14 @@ module.exports = {
                 [targetUserId, `BAJA (${dischargeType}): ${reason}`, actorId, now]
             );
 
-            // Cerrar turno activo si estaba en servicio (descontando tiempo en pausa)
-            const active = await tx.get("SELECT * FROM hours_active WHERE user_id = ?", [targetUserId]);
-            if (active) {
-                let totalPaused = Number(active.total_paused || 0);
-                if (active.paused_at) {
-                    totalPaused += Math.max(0, now - Number(active.paused_at));
-                }
-                const minutes = Math.max(1, Math.floor((now - Number(active.start) - totalPaused) / 60000));
-                await tx.run(
-                    'INSERT INTO hours_sessions (user_id, start, "end", duration) VALUES (?, ?, ?, ?)',
-                    [targetUserId, active.start, now, minutes]
-                );
-                await tx.run("DELETE FROM hours_active WHERE user_id = ?", [targetUserId]);
-            }
+            // Cerrar y limpiar todos los sistemas operativos activos del integrante
+            const cleaned = await purgeUserFromOperationalSystemsTx(tx, {
+                targetUserId,
+                actorId,
+                actorTag,
+                reason,
+                now
+            });
 
             await tx.run(
                 `
@@ -553,16 +891,29 @@ module.exports = {
                     actorTag,
                     targetUserId,
                     `[${dischargeType}] ${reason}`,
-                    JSON.stringify({ removedRoleIds, rank: snapshot.rank, division: snapshot.division }),
+                    JSON.stringify({
+                        removedRoleIds,
+                        rank: snapshot.rank,
+                        division: snapshot.division,
+                        cleanedSystems: {
+                            dutyClosed: cleaned.dutyClosed,
+                            absencesClosed: cleaned.absencesClosed,
+                            verificationsClosed: cleaned.verificationsClosed,
+                            promotionsClosed: cleaned.promotionsClosed,
+                            recruitmentsClosed: cleaned.recruitmentsClosed,
+                            supplyThreadsClosed: cleaned.supplyThreadsClosed,
+                            permissionsRevoked: cleaned.permissionsRevoked
+                        }
+                    }),
                     now
                 ]
             );
 
-            return { alreadyDischarged: false };
+            return { alreadyDischarged: false, cleaned };
         });
 
         if (txResult.alreadyDischarged) {
-            return { alreadyDischarged: true, removedRoleIds: [], snapshot };
+            return { alreadyDischarged: true, removedRoleIds: [], snapshot, cleanedSystems: {} };
         }
 
         // Retirar roles de Discord fuera de la transacción SQL
@@ -578,10 +929,16 @@ module.exports = {
             }
         }
 
-        // Actualizar panel en vivo de horas si corresponde
-        try {
-            await bot.modules?.hours?.livePanel?.update(bot);
-        } catch (_) {}
+        // Sincronizar paneles en vivo, tarjetas, hilos y caché de permisos
+        await syncExternalSystemsAfterPurge(bot, guild, {
+            targetUserId,
+            actorId,
+            actorTag,
+            reason,
+            cleaned: txResult.cleaned
+        });
+
+        const cleanedSummary = formatCleanedSystemsSummary(txResult.cleaned, actuallyRemoved.length);
 
         // Notificar al integrante por DM
         if (!skipNotify && typeof snapshot.user?.send === "function") {
@@ -592,7 +949,7 @@ module.exports = {
                 `• **Motivo:** ${reason}\n` +
                 `• **Responsable:** <@${actorId}>\n` +
                 `• **Fecha:** <t:${Math.floor(now / 1000)}:F>\n\n` +
-                `Tus roles institucionales han sido retirados. Tu expediente e historial permanecen archivados.`
+                `Tus roles institucionales y accesos operativos activos han sido retirados. Tu expediente e historial permanecen archivados.`
             ).catch(() => null);
         }
 
@@ -607,6 +964,7 @@ module.exports = {
                 `**Tipo de Baja:** \`${dischargeType}\`\n` +
                 `**Motivo:** ${reason}\n` +
                 `**Roles retirados:** ${actuallyRemoved.length > 0 ? actuallyRemoved.map(id => `<@&${id}>`).join(", ") : "Ninguno / No disponible"}\n` +
+                `**Sistemas limpiados:** ${cleanedSummary}\n` +
                 `**Responsable:** <@${actorId}>`
             )
             .setFooter({ text: "Comando de Personal • Auditoría Institucional" })
@@ -615,7 +973,14 @@ module.exports = {
 
         await sendAuditEmbed(bot, auditEmbed);
 
-        return { alreadyDischarged: false, removedRoleIds: actuallyRemoved, snapshot, timestamp: now };
+        return {
+            alreadyDischarged: false,
+            removedRoleIds: actuallyRemoved,
+            cleanedSystems: txResult.cleaned,
+            cleanedSummary,
+            snapshot,
+            timestamp: now
+        };
     },
 
     /**
@@ -637,7 +1002,7 @@ module.exports = {
         const user = await bot.client.users.fetch(targetUserId).catch(() => null);
         const userTag = user?.tag || user?.username || targetUserId;
 
-        const vetoRecord = await bot.db.transaction(async (tx) => {
+        const vetoTxResult = await bot.db.transaction(async (tx) => {
             // Expirar o reemplazar vetos previos activos al aplicar uno nuevo
             await tx.run(
                 `
@@ -671,6 +1036,14 @@ module.exports = {
                 [targetUserId, `VETO ${vetoType}: ${reason}`, actorId, now]
             );
 
+            const cleaned = await purgeUserFromOperationalSystemsTx(tx, {
+                targetUserId,
+                actorId,
+                actorTag,
+                reason: `Veto ${vetoType}: ${reason}`,
+                now
+            });
+
             await tx.run(
                 `
                 INSERT INTO personnel_audit_logs (action, actor_id, actor_tag, target_user_id, detail, metadata, created_at)
@@ -687,10 +1060,20 @@ module.exports = {
                 ]
             );
 
-            return tx.get(
+            const record = await tx.get(
                 "SELECT * FROM institutional_vetoes WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id DESC LIMIT 1",
                 [targetUserId]
             );
+            return { vetoRecord: record, cleaned };
+        });
+
+        const vetoRecord = vetoTxResult.vetoRecord;
+        await syncExternalSystemsAfterPurge(bot, guild, {
+            targetUserId,
+            actorId,
+            actorTag,
+            reason: `Veto ${vetoType}: ${reason}`,
+            cleaned: vetoTxResult.cleaned
         });
 
         const endText = vetoType === "PERMANENTE"

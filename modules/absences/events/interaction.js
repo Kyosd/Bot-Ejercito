@@ -24,6 +24,17 @@ module.exports = {
                     const auth = await permissionMiddleware.guardInteraction(interaction, "ausencias_reportar");
                     if (!auth.ok) return;
 
+                    const personnelService = bot.modules?.personnel?.service;
+                    if (personnelService) {
+                        const block = await personnelService.isBlockedFromActivity(bot, interaction.user.id);
+                        if (block.blocked) {
+                            return interaction.reply({
+                                content: `<:blocked:1565457686806397093> No puedes reportar ausencias porque te encuentras inhabilitado.\n**Motivo:** ${block.reason}`,
+                                ephemeral: true
+                            });
+                        }
+                    }
+
                     const existing = await service.isAbsent(bot, interaction.user.id);
                     if (existing) {
                         return interaction.reply({
@@ -97,6 +108,16 @@ module.exports = {
                 if (!auth.ok) return;
 
                 await interaction.deferReply({ ephemeral: true });
+
+                const personnelService = bot.modules?.personnel?.service;
+                if (personnelService) {
+                    const block = await personnelService.isBlockedFromActivity(bot, interaction.user.id);
+                    if (block.blocked) {
+                        return interaction.editReply({
+                            content: `<:blocked:1565457686806397093> No puedes reportar ausencias porque te encuentras inhabilitado.\n**Motivo:** ${block.reason}`
+                        });
+                    }
+                }
 
                 const reason = interaction.fields.getTextInputValue("absence_reason").trim();
                 const duration = interaction.fields.getTextInputValue("absence_duration").trim();

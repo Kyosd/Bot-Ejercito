@@ -243,7 +243,7 @@ module.exports = {
                 });
 
                 return interaction.editReply({
-                    content: `✅ **Baja ejecutada correctamente** para <@${pending.targetUserId}>.\n• **Tipo:** \`${pending.dischargeType}\`\n• **Roles retirados:** \`${res.removedRoleIds.length}\`\n• **Estado actualizado:** \`BAJA\``,
+                    content: `✅ **Baja ejecutada correctamente** para <@${pending.targetUserId}>.\n• **Tipo:** \`${pending.dischargeType}\`\n• **Roles retirados:** \`${res.removedRoleIds.length}\`\n• **Limpieza de sistemas:** ${res.cleanedSummary || "Completada"}\n• **Estado actualizado:** \`BAJA\``,
                     embeds: [],
                     components: []
                 });

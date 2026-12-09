@@ -462,6 +462,7 @@ module.exports = {
     rankCodeFor,
     isSeparatorRole,
     cleanRoleDisplayName,
+    classifySectionKind,
     parseGuildRoleStructure,
     resolveMemberRank,
     resolveMemberDivisionDetails,
