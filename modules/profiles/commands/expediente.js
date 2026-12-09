@@ -154,13 +154,13 @@ module.exports = {
         ).catch(() => null);
 
         const suppliesWeek = await db.get(
-            "SELECT COALESCE(SUM(amount), 0) AS n FROM supplies WHERE soldier_id = ? AND created_at >= ?",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(vehicles_filled), 0) AS v FROM supplies WHERE soldier_id = ? AND created_at >= ?",
             [userId, weekStart]
-        ).catch(() => ({ n: 0 }));
+        ).catch(() => ({ n: 0, v: 0 }));
         const suppliesTotal = await db.get(
-            "SELECT COALESCE(SUM(amount), 0) AS n FROM supplies WHERE soldier_id = ?",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(vehicles_filled), 0) AS v FROM supplies WHERE soldier_id = ?",
             [userId]
-        ).catch(() => ({ n: 0 }));
+        ).catch(() => ({ n: 0, v: 0 }));
 
         const isPoliceAllyOnly = Boolean(member && !resolvedRank?.role && divDetails?.externalFactions?.length > 0);
         const code = resolvedRank?.role
@@ -233,7 +233,7 @@ module.exports = {
                 { name: "<a:clock:1563960095950245888> Servicio", value: `• **Semana:** \`${hm(weeklyMinutes)}\`\n• **Histórico:** \`${hm(totalMinutes)}\``, inline: true },
                 { name: "<:discipline:1568001868964167781> Disciplina", value: String(disciplinario).slice(0, 1024), inline: true },
                 { name: "<a:arrest:1565823848610406523> Arrestos", value: arrestLine.slice(0, 1024), inline: true },
-                { name: "<:supplies:1568241632489508945> Abastecimiento", value: `• **Semana:** \`${Number(suppliesWeek?.n || 0)}\`\n• **Total:** \`${Number(suppliesTotal?.n || 0)}\``, inline: true },
+                { name: "<:supplies:1568241632489508945> Abastecimiento", value: `• **Semana:** \`${Number(suppliesWeek?.n || 0)}\` abast. (\`${Number(suppliesWeek?.v || 0)}\` veh.)\n• **Total:** \`${Number(suppliesTotal?.n || 0)}\` abast. (\`${Number(suppliesTotal?.v || 0)}\` veh.)`, inline: true },
                 { name: "<:stars:1568242028213706752> Condecoraciones", value: String(medalsList).slice(0, 1024), inline: false }
             ])
             .setFooter({ text: "Comando General • Sistema Táctico de Personal" })

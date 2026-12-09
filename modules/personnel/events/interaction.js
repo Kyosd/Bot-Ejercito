@@ -132,7 +132,10 @@ module.exports = {
                 const snapshot = await service.getMemberSnapshot(bot, interaction.guild, targetUserId);
                 const totalHoursRow = await bot.db.get("SELECT COALESCE(SUM(duration), 0) AS total FROM hours_sessions WHERE user_id = ?", [targetUserId]);
                 const arrestsRow = await bot.db.get("SELECT COUNT(*) AS n FROM arrests WHERE soldier_id = ?", [targetUserId]);
-                const suppliesRow = await bot.db.get("SELECT COALESCE(SUM(amount), 0) AS n FROM supplies WHERE soldier_id = ?", [targetUserId]);
+                const suppliesRow = await bot.db.get(
+                    "SELECT COUNT(*) AS n, COALESCE(SUM(vehicles_filled), 0) AS v FROM supplies WHERE soldier_id = ?",
+                    [targetUserId]
+                );
                 const totalMin = Number(totalHoursRow?.total || 0);
 
                 const embed = new EmbedBuilder()
@@ -146,7 +149,7 @@ module.exports = {
                         `**Estado Institucional:** \`${snapshot.institutionalStatus}\`\n` +
                         `**Horas históricas:** \`${Math.floor(totalMin / 60)}h ${totalMin % 60}m\`\n` +
                         `**Arrestos históricos:** \`${Number(arrestsRow?.n || 0)}\`\n` +
-                        `**Abastecimientos históricos:** \`${Number(suppliesRow?.n || 0)}\`\n` +
+                        `**Abastecimientos históricos:** \`${Number(suppliesRow?.n || 0)}\` (\`${Number(suppliesRow?.v || 0)}\` veh.)\n` +
                         `**Advertencias activas:** \`${snapshot.warnings}/4\``
                     )
                     .setFooter({ text: "Comando de Personal • Expediente Consultado" })

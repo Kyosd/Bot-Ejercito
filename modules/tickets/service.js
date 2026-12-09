@@ -329,6 +329,8 @@ module.exports = {
 
         // Presentar respuestas del formulario en un embed complementario
         const embedsToSend = [welcomeEmbed];
+        const attachedFiles = [];
+        const fallbackImageEmbeds = [];
 
         if (formResponses.length > 0) {
             const formEmbed = new EmbedBuilder()
@@ -337,7 +339,7 @@ module.exports = {
                 .setDescription("Datos proporcionados por el solicitante al momento de la apertura:")
                 .addFields(
                     formResponses.map(r => ({
-                        name: `🔹 ${r.field_label}`.slice(0, 256),
+                        name: `${r.field_type === "FILE" ? "📎" : "🔹"} ${r.field_label}`.slice(0, 256),
                         value: (r.response_value || "*Sin respuesta*").slice(0, 1024),
                         inline: false
                     }))
@@ -345,6 +347,30 @@ module.exports = {
                 .setFooter({ text: `Formulario registrado • Ticket #${ticketId}` });
 
             embedsToSend.push(formEmbed);
+
+            // Recopilar capturas / archivos adjuntados en el modal
+            const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+            for (const r of formResponses) {
+                for (const att of (r.attachments || [])) {
+                    if (!att?.url) continue;
+
+                    const isImage = (att.contentType || "").startsWith("image/") ||
+                        /\.(png|jpe?g|webp|gif)(\?|$)/i.test(att.name || att.url);
+
+                    if (isImage && fallbackImageEmbeds.length < 4) {
+                        fallbackImageEmbeds.push(
+                            new EmbedBuilder()
+                                .setColor(coreConfig.colors?.militaryGold || "#d4af37")
+                                .setTitle(`📎 ${r.field_label} — ${att.name}`.slice(0, 256))
+                                .setImage(att.url)
+                        );
+                    }
+
+                    if (attachedFiles.length < 10 && (!att.size || att.size <= MAX_UPLOAD_BYTES)) {
+                        attachedFiles.push({ attachment: att.url, name: att.name || "captura.png" });
+                    }
+                }
+            }
         }
 
         // Botones de gestión del ticket
@@ -374,7 +400,22 @@ module.exports = {
             ...optionRoles.map(r => `<@&${r}>`)
         ].filter(Boolean).join(" ");
 
-        await channel.send({ content: mentions, embeds: embedsToSend, components: [actionRow] });
+        try {
+            await channel.send({
+                content: mentions,
+                embeds: embedsToSend,
+                ...(attachedFiles.length > 0 ? { files: attachedFiles } : {}),
+                components: [actionRow]
+            });
+        } catch (sendErr) {
+            if (attachedFiles.length === 0) throw sendErr;
+            // Si falla la re-subida del adjunto (ej. límite del servidor), mostrar vista previa por URL
+            await channel.send({
+                content: mentions,
+                embeds: [...embedsToSend, ...fallbackImageEmbeds],
+                components: [actionRow]
+            });
+        }
 
         const confirmText = `<a:check:1563959567191244892> **Ticket creado exitosamente:** Dirígete a <#${channel.id}> para ser atendido en la sección de **${option.name}**.`;
 

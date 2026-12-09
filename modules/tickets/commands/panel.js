@@ -278,22 +278,23 @@ module.exports = {
                                 .setRequired(true)
                                 .addChoices(
                                     { name: "Texto Corto (1 línea)", value: "SHORT" },
-                                    { name: "Texto Largo / Párrafo", value: "PARAGRAPH" }
+                                    { name: "Texto Largo / Párrafo", value: "PARAGRAPH" },
+                                    { name: "Adjuntar Captura / Archivo", value: "FILE" }
                                 )
                         )
                         .addStringOption(opt =>
                             opt.setName("placeholder")
-                                .setDescription("Texto de sugerencia / ejemplo dentro del campo")
+                                .setDescription("Ejemplo (texto) o guía/descripción bajo el título (captura, máx. 100 chars)")
                                 .setRequired(false)
                         )
                         .addBooleanOption(opt =>
                             opt.setName("obligatorio")
-                                .setDescription("¿El usuario debe responderlo obligatoriamente?")
+                                .setDescription("¿El usuario debe responderlo o adjuntar archivo obligatoriamente?")
                                 .setRequired(false)
                         )
                         .addIntegerOption(opt =>
                             opt.setName("longitud_maxima")
-                                .setDescription("Longitud máxima de caracteres (Máx 4000)")
+                                .setDescription("Máx. caracteres (texto, hasta 4000) o máx. archivos (captura, 1-10)")
                                 .setRequired(false)
                         )
                 )
@@ -931,11 +932,20 @@ module.exports = {
 
             // /panel formulario agregar
             if (sub === "agregar") {
-                const etiqueta = interaction.options.getString("etiqueta").trim();
+                const etiqueta = interaction.options.getString("etiqueta").trim().slice(0, 45);
                 const tipo = interaction.options.getString("tipo");
-                const placeholder = interaction.options.getString("placeholder") || "";
+                const placeholder = (interaction.options.getString("placeholder") || "").trim().slice(0, 100);
                 const obligatorio = interaction.options.getBoolean("obligatorio") !== false;
-                const maxLen = interaction.options.getInteger("longitud_maxima") || (tipo === "SHORT" ? 150 : 2000);
+                const rawMax = interaction.options.getInteger("longitud_maxima");
+
+                let minLen = null;
+                let maxLen;
+                if (tipo === "FILE") {
+                    maxLen = Math.min(Math.max(rawMax || 3, 1), 10);
+                    minLen = obligatorio ? 1 : 0;
+                } else {
+                    maxLen = Math.min(Math.max(rawMax || (tipo === "SHORT" ? 150 : 2000), 1), 4000);
+                }
 
                 const form = await panelManager.getOrCreateForm(bot, option.id, `Formulario de ${option.name}`);
                 const currentFields = await panelManager.getFieldsByFormId(bot, form.id);
@@ -952,12 +962,14 @@ module.exports = {
                     field_type: tipo,
                     placeholder: placeholder,
                     required: obligatorio,
+                    min_length: minLen,
                     max_length: maxLen,
                     field_order: currentFields.length + 1
                 });
 
+                const detailMsg = tipo === "FILE" ? ` *(máx. ${maxLen} archivo(s))*` : "";
                 return interaction.reply({
-                    content: `<a:check:1563959567191244892> Campo **"${field.label}"** (\`${tipo}\`) añadido exitosamente al formulario de la opción **${option.name}**. (${currentFields.length + 1}/5 campos).`,
+                    content: `<a:check:1563959567191244892> Campo **"${field.label}"** (\`${tipo}\`)${detailMsg} añadido exitosamente al formulario de la opción **${option.name}**. (${currentFields.length + 1}/5 campos).`,
                     ephemeral: true
                 });
             }
@@ -1007,10 +1019,12 @@ module.exports = {
                     .setColor(coreConfig.colors?.militaryGold || "#d4af37")
                     .setTitle(`<a:write:1563959662003622014> Formulario de: ${option.name}`)
                     .setDescription(`Título del Modal: **${form.title}**\n\n**Campos configurados:**\n` +
-                        fields.map((f, i) =>
-                            `**${i + 1}.** \`${f.field_type}\` **${f.label}** ${f.required ? "*(Obligatorio)*" : "*(Opcional)*"}\n` +
-                            `   └ Placeholder: *"${f.placeholder || "Sin ejemplo"}"* | ID: \`${f.custom_id}\``
-                        ).join("\n\n")
+                        fields.map((f, i) => {
+                            const extra = f.field_type === "FILE"
+                                ? `Descripción: *"${f.placeholder || "Sin descripción"}"* | Máx archivos: \`${Math.min(Math.max(Number(f.max_length) || 3, 1), 10)}\``
+                                : `Placeholder: *"${f.placeholder || "Sin ejemplo"}"*`;
+                            return `**${i + 1}.** \`${f.field_type}\` **${f.label}** ${f.required ? "*(Obligatorio)*" : "*(Opcional)*"}\n   └ ${extra} | ID: \`${f.custom_id}\``;
+                        }).join("\n\n")
                     )
                     .setFooter({ text: "Comando Central • Gestión Institucional de Formularios" })
                     .setTimestamp();

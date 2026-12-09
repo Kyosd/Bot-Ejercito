@@ -5,7 +5,9 @@ const {
     ModalBuilder,
     TextInputBuilder,
     TextInputStyle,
-    ActionRowBuilder
+    ActionRowBuilder,
+    LabelBuilder,
+    FileUploadBuilder
 } = require("discord.js");
 
 const service = require("../service");
@@ -22,9 +24,31 @@ async function openDynamicOptionTicket(bot, interaction, option) {
             .setTitle((form.title || `Formulario de ${option.name}`).slice(0, 45));
 
         for (const f of fields.slice(0, 5)) {
+            if (f.field_type === "FILE") {
+                const maxFiles = Math.min(Math.max(Number(f.max_length) || 3, 1), 10);
+                const minFiles = f.required ? Math.min(Math.max(Number(f.min_length) || 1, 1), maxFiles) : 0;
+
+                const fileUpload = new FileUploadBuilder()
+                    .setCustomId(`field_${f.id}`)
+                    .setMinValues(minFiles)
+                    .setMaxValues(maxFiles)
+                    .setRequired(Boolean(f.required));
+
+                const labelComp = new LabelBuilder()
+                    .setLabel((f.label || "Adjuntar captura").slice(0, 45))
+                    .setFileUploadComponent(fileUpload);
+
+                if (f.placeholder && f.placeholder.trim()) {
+                    labelComp.setDescription(f.placeholder.trim().slice(0, 100));
+                }
+
+                modal.addLabelComponents(labelComp);
+                continue;
+            }
+
             const textInput = new TextInputBuilder()
                 .setCustomId(`field_${f.id}`)
-                .setLabel(f.label.slice(0, 45))
+                .setLabel((f.label || "Campo").slice(0, 45))
                 .setStyle(f.field_type === "PARAGRAPH" ? TextInputStyle.Paragraph : TextInputStyle.Short)
                 .setRequired(Boolean(f.required));
 
@@ -106,10 +130,49 @@ module.exports = {
 
                     const responses = [];
                     for (const f of fields.slice(0, 5)) {
-                        const val = interaction.fields.getTextInputValue(`field_${f.id}`);
+                        const fieldKey = `field_${f.id}`;
+                        if (f.field_type === "FILE") {
+                            let uploaded = null;
+                            try {
+                                uploaded = interaction.fields.getUploadedFiles(fieldKey, false);
+                            } catch (_) {
+                                uploaded = null;
+                            }
+
+                            const attachments = uploaded
+                                ? [...uploaded.values()].map(att => ({
+                                    name: att.name || "captura.png",
+                                    url: att.url,
+                                    contentType: att.contentType || "",
+                                    size: Number(att.size || 0)
+                                }))
+                                : [];
+
+                            const summary = attachments.length > 0
+                                ? attachments.map(a => `[${a.name}](${a.url})`).join("\n")
+                                : "*Sin archivos adjuntos*";
+
+                            responses.push({
+                                field_id: f.id,
+                                field_label: f.label,
+                                field_type: "FILE",
+                                response_value: summary,
+                                attachments
+                            });
+                            continue;
+                        }
+
+                        let val = "";
+                        try {
+                            val = interaction.fields.getTextInputValue(fieldKey);
+                        } catch (_) {
+                            val = "";
+                        }
+
                         responses.push({
                             field_id: f.id,
                             field_label: f.label,
+                            field_type: f.field_type,
                             response_value: val || ""
                         });
                     }

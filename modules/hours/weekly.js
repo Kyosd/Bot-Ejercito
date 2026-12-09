@@ -4,14 +4,53 @@
 const { EmbedBuilder } = require("discord.js");
 const config = require("./config");
 const coreConfig = require("../../core/config");
+const { resolveMemberRank, resolveMemberDivision } = require("../../core/identity");
 const logs = require("./logs");
+
+const SOLDIERS_PER_EMBED = 10;
 
 function hm(minutes) {
     const n = Math.max(0, Number(minutes) || 0);
     return `${Math.floor(n / 60)}h ${n % 60}m`;
 }
 
+function estimateEmbedChars(embed) {
+    const d = typeof embed?.toJSON === "function" ? embed.toJSON() : (embed?.data || {});
+    let len = (d.title?.length || 0) + (d.description?.length || 0) + (d.footer?.text?.length || 0);
+    if (Array.isArray(d.fields)) {
+        for (const f of d.fields) {
+            len += (f.name?.length || 0) + (f.value?.length || 0);
+        }
+    }
+    return len;
+}
+
+function chunkEmbedBatches(embeds, maxEmbeds = 5, maxChars = 5400) {
+    const batches = [];
+    let current = [];
+    let currentChars = 0;
+
+    for (const embed of embeds) {
+        const size = estimateEmbedChars(embed);
+        if (current.length > 0 && (current.length >= maxEmbeds || currentChars + size > maxChars)) {
+            batches.push(current);
+            current = [];
+            currentChars = 0;
+        }
+        current.push(embed);
+        currentChars += size;
+    }
+
+    if (current.length > 0) {
+        batches.push(current);
+    }
+
+    return batches;
+}
+
 module.exports = {
+    chunkEmbedBatches,
+
     async ensureMeta(bot) {
         const row = await bot.db.get(
             "SELECT value FROM hours_meta WHERE key = 'weekly_reset_at'"
@@ -88,15 +127,15 @@ module.exports = {
     },
 
     /**
-     * Recopila todos los datos de la semana y genera el informe integral.
+     * Recopila todos los datos de la semana y arma la evaluación unificada por soldado.
      */
     async collectWeeklyData(bot, resetAt) {
         const db = bot.db;
 
-        // 1. HORAS DE SERVICIO
+        // 1. HORAS DE SERVICIO Y TURNOS
         const hoursRows = await db.all(
             `
-            SELECT user_id, SUM(duration) AS total
+            SELECT user_id, SUM(duration) AS total, COUNT(*) AS sessions
             FROM hours_sessions
             WHERE start >= ?
             GROUP BY user_id
@@ -119,26 +158,31 @@ module.exports = {
         ).catch(() => []);
         const totalArrests = arrestsRows.reduce((acc, r) => acc + Number(r.count || 0), 0);
 
-        // 3. ABASTECIMIENTOS DE LA SEMANA
+        // 3. ABASTECIMIENTOS DE LA SEMANA (1 registro = 1 abastecimiento + suma de vehículos llenados)
         const suppliesRows = await db.all(
             `
-            SELECT soldier_id, SUM(amount) AS total_amount
+            SELECT soldier_id,
+                   COUNT(*) AS supply_count,
+                   COALESCE(SUM(vehicles_filled), 0) AS vehicles_count
             FROM supplies
             WHERE created_at >= ?
             GROUP BY soldier_id
-            ORDER BY total_amount DESC
+            ORDER BY supply_count DESC, vehicles_count DESC
             `,
             [resetAt]
         ).catch(() => []);
-        const totalSuppliesUnits = suppliesRows.reduce((acc, r) => acc + Number(r.total_amount || 0), 0);
+        const totalSuppliesCount = suppliesRows.reduce((acc, r) => acc + Number(r.supply_count || 0), 0);
+        const totalVehiclesFilled = suppliesRows.reduce((acc, r) => acc + Number(r.vehicles_count || 0), 0);
 
         const suppliesByType = await db.all(
             `
-            SELECT supply_type, SUM(amount) AS type_total
+            SELECT supply_type,
+                   COUNT(*) AS type_count,
+                   COALESCE(SUM(vehicles_filled), 0) AS type_vehicles
             FROM supplies
             WHERE created_at >= ?
             GROUP BY supply_type
-            ORDER BY type_total DESC
+            ORDER BY type_count DESC, type_vehicles DESC
             `,
             [resetAt]
         ).catch(() => []);
@@ -167,7 +211,7 @@ module.exports = {
             "SELECT user_id, reason FROM hours_blocked"
         ).catch(() => []);
 
-        // 5. AUSENCIAS DE LA SEMANA
+        // 5. AUSENCIAS DE LA SEMANA / ACTIVAS
         const absences = await db.all(
             `
             SELECT user_id, reason, duration, status, start_date
@@ -178,6 +222,94 @@ module.exports = {
             [resetAt]
         ).catch(() => []);
 
+        // 6. CONSOLIDADO INDIVIDUAL POR SOLDADO PARA EVALUACIÓN DIRECTA
+        const profiles = await db.all(
+            "SELECT user_id, display_name, plate, rank, division FROM soldier_profiles"
+        ).catch(() => []);
+        const profileMap = new Map(profiles.map(p => [p.user_id, p]));
+
+        const guild = bot.client?.guilds?.cache?.get?.(config.guildId) || null;
+        if (guild?.roles?.cache?.size <= 1) {
+            await guild.roles.fetch().catch(() => null);
+        }
+
+        const warnMap = new Map(activeWarnings.map(w => [w.soldier_id, Number(w.warnings || 0)]));
+        const courtSet = new Set(courtMartials.map(c => c.user_id));
+        const activeAbsenceSet = new Set(absences.filter(a => a.status === "ACTIVE").map(a => a.user_id));
+
+        const perfMap = new Map();
+        const ensureSoldier = (userId) => {
+            if (!userId) return null;
+            if (!perfMap.has(userId)) {
+                const profile = profileMap.get(userId);
+                const member = guild?.members?.cache?.get?.(userId) || null;
+                const resolvedRank = member ? resolveMemberRank(member) : null;
+                const resolvedDiv = member ? resolveMemberDivision(member, "Sin división") : null;
+
+                const rank = resolvedRank?.role
+                    ? resolvedRank.rank
+                    : (profile?.rank && profile.rank !== "Recluta" ? profile.rank : null);
+                const division = resolvedDiv && resolvedDiv !== "Sin división"
+                    ? resolvedDiv
+                    : (profile?.division && profile.division !== "Sin división" && profile.division !== "Infantería"
+                        ? profile.division
+                        : (resolvedDiv || profile?.division || null));
+
+                perfMap.set(userId, {
+                    userId,
+                    rank: rank || "Sin rango",
+                    division: division || "Sin división",
+                    minutes: 0,
+                    sessions: 0,
+                    arrests: 0,
+                    suppliesCount: 0,
+                    vehiclesFilled: 0,
+                    weekSanctionsCount: 0,
+                    activeWarnings: warnMap.get(userId) || 0,
+                    isCourtMartial: courtSet.has(userId),
+                    hasActiveAbsence: activeAbsenceSet.has(userId)
+                });
+            }
+            return perfMap.get(userId);
+        };
+
+        for (const r of hoursRows) {
+            const entry = ensureSoldier(r.user_id);
+            if (!entry) continue;
+            entry.minutes = Number(r.total || 0);
+            entry.sessions = Number(r.sessions || 0);
+        }
+
+        for (const r of arrestsRows) {
+            const entry = ensureSoldier(r.soldier_id);
+            if (!entry) continue;
+            entry.arrests = Number(r.count || 0);
+        }
+
+        for (const r of suppliesRows) {
+            const entry = ensureSoldier(r.soldier_id);
+            if (!entry) continue;
+            entry.suppliesCount = Number(r.supply_count || 0);
+            entry.vehiclesFilled = Number(r.vehicles_count || 0);
+        }
+
+        for (const s of weekSanctions) {
+            const entry = ensureSoldier(s.soldier_id);
+            if (!entry) continue;
+            entry.weekSanctionsCount += 1;
+        }
+
+        for (const a of absences) {
+            ensureSoldier(a.user_id);
+        }
+
+        const soldierPerformances = Array.from(perfMap.values()).sort((a, b) =>
+            (b.minutes - a.minutes) ||
+            (b.arrests - a.arrests) ||
+            (b.suppliesCount - a.suppliesCount) ||
+            (b.vehiclesFilled - a.vehiclesFilled)
+        );
+
         return {
             resetAt,
             hoursRows,
@@ -185,33 +317,46 @@ module.exports = {
             arrestsRows,
             totalArrests,
             suppliesRows,
-            totalSuppliesUnits,
+            totalSuppliesCount,
+            totalVehiclesFilled,
             suppliesByType,
             weekSanctions,
             activeWarnings,
             courtMartials,
-            absences
+            absences,
+            soldierPerformances
         };
     },
 
     buildWeeklyEmbeds(data) {
         const startSec = Math.floor(data.resetAt / 1000);
         const endSec = Math.floor(Date.now() / 1000);
+        const performances = data.soldierPerformances || [];
 
         // ============================
-        // EMBED 1: BALANCE GENERAL & CUADRO DE HONOR
+        // EMBED 1: RESUMEN EJECUTIVO & CUADRO DE HONOR
         // ============================
-        const topHours = data.hoursRows[0] ? `<@${data.hoursRows[0].user_id}> (${hm(data.hoursRows[0].total)})` : "*Ninguno*";
-        const topArrests = data.arrestsRows[0] ? `<@${data.arrestsRows[0].soldier_id}> (${data.arrestsRows[0].count} capturas)` : "*Ninguno*";
-        const topSupplies = data.suppliesRows[0] ? `<@${data.suppliesRows[0].soldier_id}> (${data.suppliesRows[0].total_amount} cargas)` : "*Ninguno*";
+        const topHours = data.hoursRows[0]
+            ? `<@${data.hoursRows[0].user_id}> (${hm(data.hoursRows[0].total)})`
+            : "*Ninguno*";
+        const topArrests = data.arrestsRows[0]
+            ? `<@${data.arrestsRows[0].soldier_id}> (${data.arrestsRows[0].count} arrestos)`
+            : "*Ninguno*";
+        const topSupplies = data.suppliesRows[0]
+            ? `<@${data.suppliesRows[0].soldier_id}> (${data.suppliesRows[0].supply_count} abast. • ${data.suppliesRows[0].vehicles_count} veh.)`
+            : "*Ninguno*";
+
+        const activeDutyCount = data.hoursRows.length;
+        const avgMinutes = activeDutyCount > 0 ? Math.round(data.totalMinutesBatch / activeDutyCount) : 0;
 
         const overviewEmbed = new EmbedBuilder()
             .setColor(coreConfig.colors.militaryGold || "#d4af37")
-            .setTitle(`🎖️ INFORME GENERAL DE CIERRE SEMANAL — ${config.system.name}`)
+            .setTitle(`🎖️ CIERRE SEMANAL DE DESEMPEÑO — ${config.system.name}`)
             .setDescription(
-                `Reporte consolidado del contingente militar correspondiente al periodo:\n` +
+                `Balance consolidado e individual del contingente militar:\n` +
                 `📅 **Desde:** <t:${startSec}:F>\n` +
-                `📅 **Hasta:** <t:${endSec}:F>\n\n` +
+                `📅 **Hasta:** <t:${endSec}:F>\n` +
+                `👥 **Efectivos evaluados:** \`${performances.length}\` (${activeDutyCount} con servicio de guardia)\n\n` +
                 `────────────────────────────────────────\n` +
                 `🏆 **CUADRO DE HONOR DEL BATALLÓN**\n` +
                 `• 🥇 **Mayor Servicio:** ${topHours}\n` +
@@ -220,58 +365,88 @@ module.exports = {
                 `────────────────────────────────────────`
             )
             .addFields(
-                { name: "⏱️ Tiempo Total de Guardia", value: `\`${hm(data.totalMinutesBatch)}\``, inline: true },
-                { name: "🚨 Total Arrestos Civiles", value: `\`${data.totalArrests}\` procedimientos`, inline: true },
-                { name: "📦 Cargas Abastecidas", value: `\`${data.totalSuppliesUnits}\` unidades`, inline: true }
+                {
+                    name: "⏱️ Horas de Guardia",
+                    value: `\`${hm(data.totalMinutesBatch)}\`\n*(Prom.: ${hm(avgMinutes)}/sold.)*`,
+                    inline: true
+                },
+                {
+                    name: "🚨 Arrestos Realizados",
+                    value: `\`${data.totalArrests}\` procedimientos`,
+                    inline: true
+                },
+                {
+                    name: "📦 Abastecimientos",
+                    value: `\`${data.totalSuppliesCount}\` realizados\n(\`${data.totalVehiclesFilled}\` vehículos llenos)`,
+                    inline: true
+                }
             )
-            .setFooter({ text: "Comando General • Balance Táctico Oficial" })
+            .setFooter({ text: "Comando General • Evaluación Semanal Consolidada" })
             .setTimestamp();
 
+        if (data.suppliesByType.length > 0) {
+            const breakdown = data.suppliesByType
+                .map(t => `• **${t.supply_type}:** \`${t.type_count}\` abast. (\`${t.type_vehicles}\` veh.)`)
+                .join("\n")
+                .slice(0, 1024);
+            overviewEmbed.addFields({
+                name: "🚛 Desglose Logístico por Tipo",
+                value: breakdown,
+                inline: false
+            });
+        }
+
         // ============================
-        // EMBED 2: HORAS & OPERATIVIDAD (ARRESTOS + SUMINISTROS)
+        // EMBEDS 2..N: EVALUACIÓN INDIVIDUAL POR SOLDADO (TODOS LOS EFECTIVOS)
         // ============================
-        let hoursDesc = "*No se registraron horas de servicio.*";
-        if (data.hoursRows.length > 0) {
-            hoursDesc = data.hoursRows.slice(0, 15).map((r, i) => {
-                const medal = ["🥇", "🥈", "🥉"][i] || `\`#${i + 1}\``;
-                return `${medal} <@${r.user_id}> — **${hm(r.total)}**`;
-            }).join("\n");
-            if (data.hoursRows.length > 15) {
-                hoursDesc += `\n*... y ${data.hoursRows.length - 15} soldados más.*`;
+        const evaluationEmbeds = [];
+        if (performances.length === 0) {
+            evaluationEmbeds.push(
+                new EmbedBuilder()
+                    .setColor(config.colors.ui)
+                    .setTitle("📊 EVALUACIÓN INDIVIDUAL DE DESEMPEÑO")
+                    .setDescription("*No se registró actividad operativa ni novedades durante este periodo.*")
+                    .setFooter({ text: "Dirección de Operaciones Militares" })
+            );
+        } else {
+            const totalPages = Math.ceil(performances.length / SOLDIERS_PER_EMBED);
+            for (let page = 0; page < totalPages; page++) {
+                const slice = performances.slice(page * SOLDIERS_PER_EMBED, (page + 1) * SOLDIERS_PER_EMBED);
+                const lines = slice.map((s, idx) => {
+                    const globalIdx = page * SOLDIERS_PER_EMBED + idx;
+                    const badge = ["🥇", "🥈", "🥉"][globalIdx] || `\`#${globalIdx + 1}\``;
+
+                    const statusFlags = [];
+                    if (s.isCourtMartial) statusFlags.push("🔴 Corte Marcial");
+                    else if (s.activeWarnings > 0) statusFlags.push(`⚠️ ${s.activeWarnings}/4 ADV`);
+                    if (s.weekSanctionsCount > 0) statusFlags.push(`📄 ${s.weekSanctionsCount} sanc.`);
+                    if (s.hasActiveAbsence) statusFlags.push("🏖️ Ausencia");
+                    const statusLabel = statusFlags.length > 0 ? statusFlags.join(" • ") : "✅ Al día";
+
+                    const metaParts = [];
+                    if (s.rank && s.rank !== "Sin rango") metaParts.push(s.rank);
+                    if (s.division && s.division !== "Sin división") metaParts.push(s.division);
+                    const metaText = metaParts.length > 0 ? ` — *${metaParts.join(" • ")}*` : "";
+
+                    return (
+                        `${badge} <@${s.userId}>${metaText}\n` +
+                        `└ ⏱️ **${hm(s.minutes)}** (\`${s.sessions}\` t.) │ 🚨 **${s.arrests}** arr. │ 📦 **${s.suppliesCount}** abast. (\`${s.vehiclesFilled}\` veh.) │ ${statusLabel}`
+                    );
+                });
+
+                const titleSuffix = totalPages > 1 ? ` (${page + 1}/${totalPages})` : "";
+                evaluationEmbeds.push(
+                    new EmbedBuilder()
+                        .setColor(config.colors.ui)
+                        .setTitle(`📊 EVALUACIÓN INDIVIDUAL POR SOLDADO${titleSuffix}`)
+                        .setDescription(lines.join("\n\n").slice(0, 4096))
+                        .setFooter({ text: "Dirección de Operaciones Militares • Ficha consolidada (t. = turnos, veh. = vehículos)" })
+                );
             }
         }
 
-        let arrestsDesc = "*Sin arrestos registrados esta semana.*";
-        if (data.arrestsRows.length > 0) {
-            arrestsDesc = data.arrestsRows.slice(0, 10).map((r, i) => {
-                return `**${i + 1}.** <@${r.soldier_id}> — **${r.count}** arrestos`;
-            }).join("\n");
-        }
-
-        let suppliesDesc = "*Sin abastecimientos esta semana.*";
-        if (data.suppliesRows.length > 0) {
-            suppliesDesc = data.suppliesRows.slice(0, 10).map((r, i) => {
-                return `**${i + 1}.** <@${r.soldier_id}> — **${r.total_amount}** unidades`;
-            }).join("\n");
-
-            if (data.suppliesByType.length > 0) {
-                const breakdown = data.suppliesByType.map(t => `${t.supply_type}: \`${t.type_total}\``).join(" • ");
-                suppliesDesc += `\n*Desglose:* ${breakdown}`;
-            }
-        }
-
-        const statsEmbed = new EmbedBuilder()
-            .setColor(config.colors.ui)
-            .setTitle("📊 DESGLOSE OPERATIVO Y LOGÍSTICA")
-            .addFields(
-                { name: "⏱️ Escalafón de Horas de Guardia", value: hoursDesc.slice(0, 1024), inline: false },
-                { name: "🚨 Procedimientos de Arresto Realizados", value: arrestsDesc.slice(0, 1024), inline: true },
-                { name: "📦 Abastecimientos de Patrulla", value: suppliesDesc.slice(0, 1024), inline: true }
-            )
-            .setFooter({ text: "Dirección de Operaciones Militares" });
-
         // ============================
-        // EMBED 3: AUDITORÍA DISCIPLINARIA (ADVERTENCIAS SIN BORRAR) & AUSENCIAS
+        // EMBED FINAL: AUDITORÍA DISCIPLINARIA & AUSENCIAS
         // ============================
         let disciplineDesc = "✅ **Comportamiento Impecable:** No hay soldados con advertencias activas.";
         if (data.activeWarnings.length > 0) {
@@ -284,16 +459,16 @@ module.exports = {
 
         let weekSanctionsDesc = "*Sin sanciones aplicadas durante la semana.*";
         if (data.weekSanctions.length > 0) {
-            weekSanctionsDesc = data.weekSanctions.slice(0, 10).map(s => {
-                return `• <@${s.soldier_id}> — Adv \`${s.warning_number}/4\`: *${s.reason}* (por <@${s.issued_by}>)`;
+            weekSanctionsDesc = data.weekSanctions.slice(0, 12).map(s => {
+                return `• <@${s.soldier_id}> — Adv \`${s.warning_number}/4\`: *${String(s.reason || "").slice(0, 140)}* (por <@${s.issued_by}>)`;
             }).join("\n");
         }
 
         let absencesDesc = "✅ Todo el contingente militar estuvo en disponibilidad completa.";
         if (data.absences.length > 0) {
-            absencesDesc = data.absences.map(a => {
+            absencesDesc = data.absences.slice(0, 15).map(a => {
                 const st = a.status === "ACTIVE" ? "🟢 `Vigente`" : "⚪ `Concluida`";
-                return `• <@${a.user_id}> — *${a.reason}* (${a.duration}) [${st}]`;
+                return `• <@${a.user_id}> — *${String(a.reason || "").slice(0, 100)}* (${a.duration}) [${st}]`;
             }).join("\n");
         }
 
@@ -313,7 +488,7 @@ module.exports = {
             )
             .setFooter({ text: "Auditoría Interna • Ejército Nacional" });
 
-        return [overviewEmbed, statsEmbed, disciplineEmbed];
+        return [overviewEmbed, ...evaluationEmbeds, disciplineEmbed];
     },
 
     async generate(bot, auto = false, interaction = null, privateForGeneral = false) {
@@ -324,16 +499,23 @@ module.exports = {
         const resetAt = await this.ensureMeta(bot);
         const data = await this.collectWeeklyData(bot, resetAt);
 
-        const hasActivity = data.hoursRows.length > 0 || data.totalArrests > 0 || data.totalSuppliesUnits > 0 || data.weekSanctions.length > 0;
+        const hasActivity =
+            data.hoursRows.length > 0 ||
+            data.totalArrests > 0 ||
+            data.totalSuppliesCount > 0 ||
+            data.weekSanctions.length > 0 ||
+            data.absences.length > 0;
+
         if (!hasActivity && interaction) {
             const payload = {
-                content: "ℹ️ No se ha registrado actividad (horas, arrestos ni suministros) desde el último cierre semanal.",
+                content: "ℹ️ No se ha registrado actividad (horas, arrestos, suministros ni novedades) desde el último cierre semanal.",
                 ephemeral: true
             };
             return interaction.deferred ? interaction.editReply(payload) : interaction.reply(payload);
         }
 
         const embeds = this.buildWeeklyEmbeds(data);
+        const batches = chunkEmbedBatches(embeds);
 
         // Envío Automático por Cron
         if (auto) {
@@ -349,7 +531,9 @@ module.exports = {
             const channel = await guild.channels.fetch(channelId).catch(() => null);
             if (!channel || !channel.isTextBased()) return;
 
-            await channel.send({ embeds });
+            for (const batch of batches) {
+                await channel.send({ embeds: batch });
+            }
 
             // Actualizar reinicio de la semana para el nuevo ciclo de horas, arrestos y suministros
             await this.setWeeklyResetNow(bot);
@@ -360,7 +544,13 @@ module.exports = {
 
         // Envío Manual Privado para General (Previsualización)
         if (interaction && privateForGeneral) {
-            await (interaction.deferred ? interaction.editReply({ embeds }) : interaction.reply({ embeds, ephemeral: true }));
+            const firstBatch = batches[0] || [];
+            await (interaction.deferred
+                ? interaction.editReply({ embeds: firstBatch })
+                : interaction.reply({ embeds: firstBatch, ephemeral: true }));
+            for (const batch of batches.slice(1)) {
+                await interaction.followUp({ embeds: batch, ephemeral: true }).catch(() => null);
+            }
             await logs.weeklyReport(bot, false, interaction.user);
             return;
         }
@@ -373,13 +563,21 @@ module.exports = {
                 : interaction.channel;
 
             if (targetChannel && targetChannel.id !== interaction.channelId && targetChannel.isTextBased()) {
-                await targetChannel.send({ embeds });
+                for (const batch of batches) {
+                    await targetChannel.send({ embeds: batch });
+                }
                 const payload = {
                     content: `✅ **Cierre semanal emitido exitosamente.** Publicado en <#${targetChannel.id}>.`
                 };
                 await (interaction.deferred ? interaction.editReply(payload) : interaction.reply({ ...payload, ephemeral: true }));
             } else {
-                await (interaction.deferred ? interaction.editReply({ embeds }) : interaction.reply({ embeds, ephemeral: false }));
+                const firstBatch = batches[0] || [];
+                await (interaction.deferred
+                    ? interaction.editReply({ embeds: firstBatch })
+                    : interaction.reply({ embeds: firstBatch, ephemeral: false }));
+                for (const batch of batches.slice(1)) {
+                    await interaction.followUp({ embeds: batch, ephemeral: false }).catch(() => null);
+                }
             }
 
             // Actualizar reinicio de la semana para el nuevo ciclo

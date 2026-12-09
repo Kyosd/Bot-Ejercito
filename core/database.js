@@ -367,12 +367,15 @@ class Database {
                 soldier_tag TEXT NOT NULL,
                 supply_type TEXT NOT NULL,
                 amount INTEGER NOT NULL,
+                vehicles_filled INTEGER DEFAULT 0,
                 evidence TEXT,
                 notes TEXT,
                 logged_by TEXT NOT NULL,
                 created_at ${intBig} NOT NULL
             );
         `);
+
+        try { await this.exec("ALTER TABLE supplies ADD COLUMN vehicles_filled INTEGER DEFAULT 0"); } catch (_) {}
 
         // 7. SISTEMA DE AUSENCIAS / INACTIVIDADES
         await this.exec(`

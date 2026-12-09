@@ -21,9 +21,15 @@ module.exports = {
         )
         .addIntegerOption(opt =>
             opt.setName("cantidad")
-                .setDescription("Unidades / cargas abastecidas")
+                .setDescription("Unidades / cargas de referencia (el conteo suma 1 por cada abastecimiento)")
                 .setRequired(true)
                 .setMinValue(1)
+        )
+        .addIntegerOption(opt =>
+            opt.setName("vehiculos")
+                .setDescription("Cantidad de vehículos llenados en este abastecimiento")
+                .setRequired(true)
+                .setMinValue(0)
         )
         .addAttachmentOption(opt =>
             opt.setName("evidencia")
@@ -38,6 +44,7 @@ module.exports = {
         .addStringOption(opt =>
             opt.setName("detalle")
                 .setDescription("Descripción de la carga o patrulla")
+                .setMaxLength(900)
                 .setRequired(false)
         ),
 
@@ -82,6 +89,7 @@ module.exports = {
 
         const tipo = interaction.options.getString("tipo");
         const cantidad = interaction.options.getInteger("cantidad");
+        const vehiculos = interaction.options.getInteger("vehiculos") ?? 0;
         const evidencia = interaction.options.getAttachment("evidencia");
         const detalle = interaction.options.getString("detalle") || "Abastecimiento de patrulla.";
         const now = Date.now();
@@ -89,14 +97,15 @@ module.exports = {
 
         await db.run(
             `
-            INSERT INTO supplies (soldier_id, soldier_tag, supply_type, amount, evidence, notes, logged_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO supplies (soldier_id, soldier_tag, supply_type, amount, vehicles_filled, evidence, notes, logged_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             `,
             [
                 actor.id,
                 actor.tag || actor.username,
                 tipo,
                 cantidad,
+                vehiculos,
                 evidencia.url,
                 detalle,
                 interaction.user.id,
@@ -106,15 +115,17 @@ module.exports = {
 
         const weekStart = await getWeekStart(db);
         const weeklyRow = await db.get(
-            "SELECT COALESCE(SUM(amount), 0) AS n FROM supplies WHERE soldier_id = ? AND created_at >= ?",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(vehicles_filled), 0) AS v FROM supplies WHERE soldier_id = ? AND created_at >= ?",
             [actor.id, weekStart]
         );
         const totalRow = await db.get(
-            "SELECT COALESCE(SUM(amount), 0) AS n FROM supplies WHERE soldier_id = ?",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(vehicles_filled), 0) AS v FROM supplies WHERE soldier_id = ?",
             [actor.id]
         );
-        const weekly = Number(weeklyRow?.n || 0);
-        const total = Number(totalRow?.n || 0);
+        const weeklyCount = Number(weeklyRow?.n || 0);
+        const weeklyVehicles = Number(weeklyRow?.v || 0);
+        const totalCount = Number(totalRow?.n || 0);
+        const totalVehicles = Number(totalRow?.v || 0);
 
         const profile = await db.get("SELECT display_name, plate, rank, rank_code FROM soldier_profiles WHERE user_id = ?", [actor.id]);
         const member = interaction.guild?.members.cache.get(actor.id)
@@ -132,10 +143,10 @@ module.exports = {
             .addFields(
                 { name: "Soldado", value: `${identity}\n<@${actor.id}>`, inline: true },
                 { name: "Tipo de Carga", value: `**${tipo}**`, inline: true },
-                { name: "Cantidad", value: `**${cantidad}** unidades`, inline: true },
-                { name: "Semanal", value: `**${weekly}** unidades`, inline: true },
-                { name: "Total histórico", value: `**${total}** unidades`, inline: true },
-                { name: "Detalles", value: detalle, inline: false }
+                { name: "Vehículos / Carga", value: `**${vehiculos}** vehículo(s)\n*(Carga ref.: ${cantidad})*`, inline: true },
+                { name: "Semanal", value: `**${weeklyCount}** abast. • **${weeklyVehicles}** veh.`, inline: true },
+                { name: "Total histórico", value: `**${totalCount}** abast. • **${totalVehicles}** veh.`, inline: true },
+                { name: "Detalles", value: String(detalle).slice(0, 1024), inline: false }
             )
             .setImage(evidencia.contentType?.startsWith("image/") ? evidencia.url : null)
             .setFooter({ text: `Registrado por: ${interaction.user.tag || interaction.user.username} • Ejército Nacional` })
