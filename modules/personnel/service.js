@@ -470,13 +470,12 @@ async function sendAuditEmbed(bot, embed) {
     }
 }
 
-async function resolveVetoesChannel(bot, guild = null) {
+async function resolvePublicPersonnelChannel(bot, guild, { metaKey, envIds = [], exactNames = [], fallbackKeyword = "" }) {
     const targetGuild = guild || bot?.client?.guilds?.cache?.first?.() || null;
 
-    // 1. Canal configurado dinámicamente desde Discord (/personal canal-vetos)
-    if (bot?.db) {
+    if (bot?.db && metaKey) {
         try {
-            const row = await bot.db.get("SELECT value FROM hours_meta WHERE key = 'personnel_vetoes_channelId'");
+            const row = await bot.db.get("SELECT value FROM hours_meta WHERE key = ?", [metaKey]);
             if (row?.value) {
                 const ch = targetGuild?.channels?.cache?.get?.(row.value)
                     || await bot.client?.channels?.fetch?.(row.value).catch(() => null);
@@ -485,32 +484,48 @@ async function resolveVetoesChannel(bot, guild = null) {
         } catch (_) {}
     }
 
-    // 2. Variable de entorno (.env)
-    const envChannelId = process.env.CHANNEL_VETOES || process.env.CHANNEL_VETOS || coreConfig.channels.vetoes;
-    if (envChannelId) {
-        const ch = targetGuild?.channels?.cache?.get?.(envChannelId)
-            || await bot.client?.channels?.fetch?.(envChannelId).catch(() => null);
+    for (const envId of envIds) {
+        if (!envId) continue;
+        const ch = targetGuild?.channels?.cache?.get?.(envId)
+            || await bot.client?.channels?.fetch?.(envId).catch(() => null);
         if (ch?.isTextBased?.()) return { channel: ch, source: "ENV" };
     }
 
-    // 3. Búsqueda automática en el servidor por nombre habitual
     if (targetGuild?.channels) {
         const fetched = targetGuild.channels.fetch
             ? await targetGuild.channels.fetch().catch(() => targetGuild.channels.cache)
             : targetGuild.channels.cache;
         const list = fetched?.values ? Array.from(fetched.values()) : [];
         const textChannels = list.filter(c => c && c.isTextBased?.() && c.name);
-        const exactNames = new Set(["vetos", "vetados", "registro-vetos", "boletin-vetos", "vetos-institucionales", "lista-negra"]);
-        const found = textChannels.find(c => exactNames.has(normalizeText(c.name)))
-            || textChannels.find(c => normalizeText(c.name).includes("veto"));
+        const exactSet = new Set(exactNames);
+        const found = textChannels.find(c => exactSet.has(normalizeText(c.name)))
+            || (fallbackKeyword ? textChannels.find(c => normalizeText(c.name).includes(fallbackKeyword)) : null);
         if (found) return { channel: found, source: "AUTO" };
     }
 
     return { channel: null, source: null };
 }
 
-async function publishPublicVetoEmbed(bot, guild, embed) {
-    const resolved = await resolveVetoesChannel(bot, guild);
+function resolveVetoesChannel(bot, guild = null) {
+    return resolvePublicPersonnelChannel(bot, guild, {
+        metaKey: "personnel_vetoes_channelId",
+        envIds: [process.env.CHANNEL_VETOES, process.env.CHANNEL_VETOS, coreConfig.channels.vetoes],
+        exactNames: ["vetos", "vetados", "registro-vetos", "boletin-vetos", "vetos-institucionales", "lista-negra"],
+        fallbackKeyword: "veto"
+    });
+}
+
+function resolveDischargesChannel(bot, guild = null) {
+    return resolvePublicPersonnelChannel(bot, guild, {
+        metaKey: "personnel_discharges_channelId",
+        envIds: [process.env.CHANNEL_DISCHARGES, process.env.CHANNEL_BAJAS, coreConfig.channels.dischargesPublic],
+        exactNames: ["bajas", "bajas-institucionales", "registro-bajas", "boletin-bajas", "bajas-ejercito", "desvinculaciones"],
+        fallbackKeyword: "baja"
+    });
+}
+
+async function publishPublicPersonnelEmbed(bot, guild, resolveFn, embed) {
+    const resolved = await resolveFn(bot, guild);
     if (!resolved.channel) return null;
 
     const auditId = getAuditLogChannelId();
@@ -520,6 +535,14 @@ async function publishPublicVetoEmbed(bot, guild, embed) {
 
     const sent = await resolved.channel.send({ embeds: [embed] }).catch(() => null);
     return sent ? resolved.channel.id : null;
+}
+
+function publishPublicVetoEmbed(bot, guild, embed) {
+    return publishPublicPersonnelEmbed(bot, guild, resolveVetoesChannel, embed);
+}
+
+function publishPublicDischargeEmbed(bot, guild, embed) {
+    return publishPublicPersonnelEmbed(bot, guild, resolveDischargesChannel, embed);
 }
 
 module.exports = {
@@ -538,6 +561,19 @@ module.exports = {
 
     async getVetoesChannelInfo(bot, guild = null) {
         return resolveVetoesChannel(bot, guild);
+    },
+
+    async setDischargesChannel(bot, channelId) {
+        if (!bot?.db || !channelId) return false;
+        await bot.db.run(
+            "INSERT INTO hours_meta (key, value) VALUES ('personnel_discharges_channelId', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [channelId]
+        );
+        return true;
+    },
+
+    async getDischargesChannelInfo(bot, guild = null) {
+        return resolveDischargesChannel(bot, guild);
     },
 
     /**
@@ -973,11 +1009,34 @@ module.exports = {
 
         await sendAuditEmbed(bot, auditEmbed);
 
+        const safeReason = String(reason || "Sin motivo especificado").slice(0, 1500);
+        const icIdentity = snapshot.plate
+            ? `[${snapshot.plate}] ${snapshot.displayName} ${snapshot.rankCode}`.trim()
+            : snapshot.displayName;
+
+        const publicDischargeEmbed = new EmbedBuilder()
+            .setColor(coreConfig.colors.danger)
+            .setTitle(`📤 BOLETÍN GENERAL DE BAJA — ${dischargeType}`)
+            .setDescription(
+                `Se informa al personal que <@${targetUserId}> (\`${icIdentity}\`) ha sido dado(a) de **BAJA** de la institución.\n\n` +
+                `• **Rango / División:** ${snapshot.rank} • ${snapshot.division}\n` +
+                `• **Tipo de Baja:** \`${dischargeType}\`\n` +
+                `• **Motivo:** ${safeReason}\n` +
+                `• **Emitido por:** <@${actorId}>\n` +
+                `• **Fecha:** <t:${Math.floor(now / 1000)}:F>`
+            )
+            .setFooter({ text: "Comando de Personal • Visualización General de Bajas" })
+            .setTimestamp(now);
+        coreConfig.applyInstitutionThumbnail(publicDischargeEmbed);
+
+        const publishedChannelId = await publishPublicDischargeEmbed(bot, guild, publicDischargeEmbed);
+
         return {
             alreadyDischarged: false,
             removedRoleIds: actuallyRemoved,
             cleanedSystems: txResult.cleaned,
             cleanedSummary,
+            publishedChannelId,
             snapshot,
             timestamp: now
         };

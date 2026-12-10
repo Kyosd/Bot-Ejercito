@@ -118,6 +118,16 @@ module.exports = {
                         .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                         .setRequired(false)
                 )
+        )
+        .addSubcommand(sub =>
+            sub.setName("canal-bajas")
+                .setDescription("Configura o consulta el canal de Discord donde se publican las bajas institucionales")
+                .addChannelOption(opt =>
+                    opt.setName("canal")
+                        .setDescription("Canal de texto o anuncios para publicar bajas (si se omite, muestra el canal activo)")
+                        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+                        .setRequired(false)
+                )
         ),
 
     async execute(bot, interaction) {
@@ -274,6 +284,41 @@ module.exports = {
             return interaction.editReply({
                 content:
                     `📢 **Canal general de vetos activo:** <#${current.channel.id}>\n` +
+                    `• **Origen:** ${originLabel}`
+            });
+        }
+
+        if (sub === "canal-bajas") {
+            await interaction.deferReply({ ephemeral: true });
+            const canal = interaction.options.getChannel("canal");
+
+            if (canal) {
+                await service.setDischargesChannel(bot, canal.id);
+                return interaction.editReply({
+                    content:
+                        `✅ **Canal general de bajas configurado:** <#${canal.id}>\n` +
+                        `• Cada vez que se dé de baja a un efectivo (manual o automáticamente), se publicará el boletín correspondiente en este canal.`
+                });
+            }
+
+            const current = await service.getDischargesChannelInfo(bot, interaction.guild);
+            if (!current?.channel) {
+                return interaction.editReply({
+                    content:
+                        `ℹ️ Actualmente **no hay ningún canal general de bajas configurado**.\n` +
+                        `• Usa \`/personal canal-bajas canal:#tu-canal\` o define \`CHANNEL_BAJAS\` en \`.env\` (o crea un canal llamado \`#bajas\`).`
+                });
+            }
+
+            const originLabel = {
+                DB: "Configurado mediante `/personal canal-bajas`",
+                ENV: "Configurado por variable `.env` (`CHANNEL_BAJAS` / `CHANNEL_DISCHARGES`)",
+                AUTO: "Detectado automáticamente por nombre del canal"
+            }[current.source] || "Configurado";
+
+            return interaction.editReply({
+                content:
+                    `📢 **Canal general de bajas activo:** <#${current.channel.id}>\n` +
                     `• **Origen:** ${originLabel}`
             });
         }

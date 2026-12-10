@@ -35,6 +35,52 @@ module.exports = {
     },
 
     /**
+     * Comunicado oficial en texto estructurado para el pase satisfactorio a Fase 2 (formato RRHH).
+     */
+    buildPhase2OfficialAnnouncement({
+        applicant,
+        applicantName = "",
+        actorMember,
+        cargoText = "Dirección de Selección y Formación",
+        dependenciaText = "Ejército Nacional",
+        rrhhRoleText = "RRHH",
+        dateText = ""
+    }) {
+        const cleanExtra = String(applicantName || "").trim();
+        const usernameNorm = String(applicant?.username || "").trim().toLowerCase();
+        const applicantLine = (cleanExtra && cleanExtra.toLowerCase() !== usernameNorm)
+            ? `<@${applicant.id}> | ${cleanExtra}`
+            : `<@${applicant.id}>`;
+
+        const safeDate = dateText || new Intl.DateTimeFormat("es-CO", {
+            timeZone: "America/Bogota",
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric"
+        }).format(new Date());
+
+        return [
+            "**COMUNICADO OFICIAL – RESULTADO DE POSTULACIÓN RRHH (ADMITIDO)**",
+            "La Dirección de Selección y Formación se permite informar que, una vez concluido el proceso de verificación de requisitos y evaluación integral, el(la) aspirante que se relaciona a continuación:",
+            "",
+            applicantLine,
+            "",
+            "**HA SIDO ADMITIDO(A)** para continuar en el proceso de incorporación a la institución del EJÉRCITO NACIONAL DE COLOMBIA en la presente convocatoria.",
+            "",
+            "La decisión se adopta con fundamento en la revisión de los criterios académicos, físicos, psicológicos, disciplinarios y administrativos establecidos para esta etapa del proceso de selección.",
+            "",
+            "Se deja constancia de que el(la) aspirante podrá presentarse a la fase 2 con espera en el canal de anuncios.",
+            "",
+            `• Fecha: ${safeDate}.`,
+            `• Firma autorizada: <@${actorMember.id}>`,
+            `• Cargo: ${cargoText}`,
+            `• Dependencia: ${dependenciaText}`,
+            "",
+            rrhhRoleText
+        ].join("\n");
+    },
+
+    /**
      * Embed publicado en el ticket cuando el aspirante pasa a Fase 2 o Fase 3
      */
     phaseReadyEmbed(process, phase, applicant, actorMember = null, submissionId = null) {

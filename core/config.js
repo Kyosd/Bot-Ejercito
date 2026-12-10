@@ -38,6 +38,7 @@ const chAbsencesPanel = process.env.CHANNEL_ABSENCES_PANEL || process.env.CHANNE
 const chVerifyRejections = process.env.CHANNEL_VERIFY_REJECTIONS || process.env.CHANNEL_VERIFICATION_REJECTIONS || null;
 const chPersonnelPanel = process.env.CHANNEL_PERSONNEL_PANEL || null;
 const chDischargesLogs = process.env.CHANNEL_DISCHARGES_LOGS || chSanctionsLogs || chLogs;
+const chDischargesPublic = process.env.CHANNEL_DISCHARGES || process.env.CHANNEL_BAJAS || null;
 const chVetoes = process.env.CHANNEL_VETOES || process.env.CHANNEL_VETOS || null;
 
 const institutionShieldUrl = (process.env.INSTITUTION_SHIELD_URL || "").trim() || null;
@@ -80,6 +81,7 @@ const config = {
         absencesPanel: chAbsencesPanel,
         personnelPanel: chPersonnelPanel,
         dischargesLogs: chDischargesLogs,
+        dischargesPublic: chDischargesPublic,
         vetoes: chVetoes,
 
         // Compatibilidad con código existente

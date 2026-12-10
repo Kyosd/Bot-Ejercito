@@ -222,7 +222,7 @@ module.exports = {
 
                 if (targetPhase === 2) {
                     return await interaction.editReply({
-                        content: `<:check:1563959567191244892> Se ha anunciado satisfactoriamente en el ticket que <@${process.applicant_id}> pasó a la **Fase 2** (Expediente **#${process.id}**).`
+                        content: `<:check:1563959567191244892> Comunicado oficial de **Fase 2** emitido en el ticket para <@${process.applicant_id}> (Expediente **#${process.id}**).`
                     });
                 }
 

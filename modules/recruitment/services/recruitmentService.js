@@ -5,6 +5,71 @@ const config = require("../config");
 const embeds = require("../embeds");
 const appointmentService = require("./appointmentService");
 const { EmbedBuilder } = require("discord.js");
+const { parseGuildRoleStructure, resolveMemberRank } = require("../../../core/identity");
+
+function normalizeText(text) {
+    return String(text || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim();
+}
+
+function resolvePhase2SignerMeta(guild, actorMember) {
+    const memberRolesCache = actorMember?.roles?.cache || null;
+    const structure = parseGuildRoleStructure(guild, memberRolesCache);
+    const memberRoleIds = new Set(memberRolesCache ? Array.from(memberRolesCache.keys()) : []);
+
+    // Cargo: rol jerárquico dentro de RRHH / Área o División del firmante
+    let cargoRole = null;
+    const rrhhArea = (structure.areas || []).find(a => /rrhh|recursos\s*humanos|seleccion/.test(normalizeText(a.name)));
+    if (rrhhArea) {
+        cargoRole = rrhhArea.rankRoles.find(r => memberRoleIds.has(r.id))
+            || (rrhhArea.separatorRole && memberRoleIds.has(rrhhArea.separatorRole.id) ? rrhhArea.separatorRole : null);
+    }
+    if (!cargoRole) {
+        for (const area of (structure.areas || [])) {
+            const matched = area.rankRoles.find(r => memberRoleIds.has(r.id));
+            if (matched) {
+                cargoRole = matched;
+                break;
+            }
+        }
+    }
+    if (!cargoRole) {
+        for (const div of (structure.divisions || [])) {
+            const matched = div.rankRoles.find(r => memberRoleIds.has(r.id));
+            if (matched) {
+                cargoRole = matched;
+                break;
+            }
+        }
+    }
+
+    // Dependencia: rol de rango militar del firmante (ej. Sargento Segundo ☆)
+    const resolvedRank = actorMember ? resolveMemberRank(actorMember) : null;
+    const dependenciaText = resolvedRank?.role?.id
+        ? `<@&${resolvedRank.role.id}>`
+        : (resolvedRank?.rank && resolvedRank.rank !== "Sin rango" ? resolvedRank.rank : "Ejército Nacional");
+
+    const cargoText = cargoRole?.id
+        ? `<@&${cargoRole.id}>`
+        : "Dirección de Selección y Formación";
+
+    // Rol de área RRHH para el pie del comunicado
+    let rrhhTagRole = rrhhArea?.separatorRole || null;
+    if (!rrhhTagRole && guild?.roles?.cache) {
+        for (const role of guild.roles.cache.values()) {
+            if (/\brrhh\b|recursos\s*humanos/.test(normalizeText(role.name)) && !/sub\s*director|supervisor|miembro|jefe|director/.test(normalizeText(role.name))) {
+                rrhhTagRole = role;
+                break;
+            }
+        }
+    }
+    const rrhhRoleText = rrhhTagRole?.id ? `<@&${rrhhTagRole.id}>` : "**RRHH**";
+
+    return { cargoText, dependenciaText, rrhhRoleText };
+}
 
 module.exports = {
     /**
@@ -122,7 +187,7 @@ module.exports = {
     },
 
     /**
-     * Avanza a Fase 2 (anuncio oficial) o Fase 3 (anuncio oficial + generación automática de cita).
+     * Avanza a Fase 2 (comunicado oficial en el ticket) o Fase 3 (anuncio oficial + generación automática de cita).
      */
     async enableNextPhase(bot, processId, targetPhase, actorMember) {
         const db = bot.db;
@@ -153,7 +218,7 @@ module.exports = {
             await bot.client.channels.fetch(process.channel_id).catch(() => null);
 
         // ============================================================
-        // FASE 2: Solo anuncia satisfactoriamente el paso a Fase 2
+        // FASE 2: Comunicado oficial RRHH (admitido a Fase 2)
         // ============================================================
         if (targetPhase === 2) {
             await db.run(
@@ -181,15 +246,59 @@ module.exports = {
                 );
             }
 
-            if (ticketChannel && ticketChannel.isTextBased()) {
-                const phase2Embed = embeds.phaseReadyEmbed(process, 2, applicantUser, actorMember);
-                await ticketChannel.send({
-                    content: `<@${process.applicant_id}> 🎖️ **¡Has pasado satisfactoriamente a la Fase 2 de reclutamiento!**`,
-                    embeds: [phase2Embed]
-                }).catch(() => null);
+            const guild = actorMember?.guild || ticketChannel?.guild || bot.client?.guilds?.cache?.first?.() || null;
+            const ticketMember = guild
+                ? (guild.members?.cache?.get?.(process.applicant_id) || await guild.members?.fetch?.(process.applicant_id).catch(() => null))
+                : null;
+
+            // Intentar detectar nombre IC desde respuestas del ticket o nickname del aspirante
+            let applicantIcName = "";
+            const ticketAnswers = await this.getTicketFormAnswers(db, process.ticket_id);
+            const nameAns = ticketAnswers.find(a =>
+                /nombre|personaje|\bic\b|completo/i.test(a.label || "") &&
+                a.value &&
+                !/https?:\/\//i.test(a.value)
+            );
+            if (nameAns) {
+                applicantIcName = String(nameAns.value).split("\n")[0].trim().slice(0, 60);
+            } else if (ticketMember?.displayName && ticketMember.displayName !== applicantUser.username) {
+                applicantIcName = ticketMember.displayName;
             }
 
-            return { process: await this.getProcessById(db, process.id), submission: null };
+            const { cargoText, dependenciaText, rrhhRoleText } = resolvePhase2SignerMeta(guild, actorMember);
+            const dateText = new Intl.DateTimeFormat("es-CO", {
+                timeZone: "America/Bogota",
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric"
+            }).format(new Date(now));
+
+            const announcementText = embeds.buildPhase2OfficialAnnouncement({
+                applicant: applicantUser,
+                applicantName: applicantIcName,
+                actorMember,
+                cargoText,
+                dependenciaText,
+                rrhhRoleText,
+                dateText
+            });
+
+            const messagePayload = {
+                content: announcementText,
+                allowedMentions: {
+                    users: [process.applicant_id],
+                    roles: []
+                }
+            };
+
+            if (ticketChannel && ticketChannel.isTextBased()) {
+                await ticketChannel.send(messagePayload).catch(() => null);
+            }
+
+            return {
+                process: await this.getProcessById(db, process.id),
+                submission: null
+            };
         }
 
         // ============================================================

@@ -242,8 +242,12 @@ module.exports = {
                     dischargeType: pending.dischargeType
                 });
 
+                const pubText = res.publishedChannelId
+                    ? `\n• **Publicado en:** <#${res.publishedChannelId}>`
+                    : "\n• *Tip: Configura un canal público de bajas con `/personal canal-bajas`.*";
+
                 return interaction.editReply({
-                    content: `✅ **Baja ejecutada correctamente** para <@${pending.targetUserId}>.\n• **Tipo:** \`${pending.dischargeType}\`\n• **Roles retirados:** \`${res.removedRoleIds.length}\`\n• **Limpieza de sistemas:** ${res.cleanedSummary || "Completada"}\n• **Estado actualizado:** \`BAJA\``,
+                    content: `✅ **Baja ejecutada correctamente** para <@${pending.targetUserId}>.\n• **Tipo:** \`${pending.dischargeType}\`\n• **Roles retirados:** \`${res.removedRoleIds.length}\`\n• **Limpieza de sistemas:** ${res.cleanedSummary || "Completada"}\n• **Estado actualizado:** \`BAJA\`${pubText}`,
                     embeds: [],
                     components: []
                 });
